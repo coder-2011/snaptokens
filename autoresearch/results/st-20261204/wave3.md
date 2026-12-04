@@ -10,7 +10,7 @@ merge commit. See [paired guards](candidates/README.md) for underlying rows.
 | 01 — ranked hash instead of merge adjacency | **Reject.** On 68,863 missed Qwen pieces, equal outputs but 819 vs 777 ns/piece (best-of-round replay). Repeats E56. Large sorted adjacency rows remain an untested alternative: profile on multiple novel families before changing storage. |
 | 02 — integer carry masks, reanchored EOF | **Reject, #69 closed.** Original EOF path split a punctuation span after a combining mark despite passing random/seam tests. Reverted reanchoring. Carry-only gained 1.0079× overall in 84 cells but Gemma warm 64 KiB lost; the follow-up with identical-binary control did not establish robust benefit. |
 | 03 — wider batch fan-out | **Reject bundle.** Limiting workers does not cap caller-owned cache lifetime. About 23 MiB per participating application thread is a layout estimate, not measured process growth. Keep deterministic error ordering. |
-| 04 — T5 exact-word certificates; Gemma bridge gather | **Hold #68.** Certificates are installed after exact Viterbi agreement, not on mere vocab membership. Six T5 cells 1.1567× [1.1372, 1.1692]; Gemma warm 64 KiB 0.8889× [0.8572, 0.9340]. Four excluded smoke quartets; only 1/24 accepted measurement quartets in bounded confirmation, no score. Independent Gemma gather uses existing 8 KiB table; ~0.27 vs ~0.88 s synthetic table screen with equal popcounts is not a Gemma encode gain. |
+| 04 — T5 exact-word certificates; Gemma bridge gather | **Hold #68.** Certificates are installed after exact Viterbi agreement, not on mere vocab membership. Six T5 cells 1.1567× [1.1372, 1.1692]; Gemma warm 64 KiB 0.8889× [0.8572, 0.9340]. Two excluded smoke and 12 measurement quartets planned **per model** ([driver](candidates/pr68/confirmation/schedule.json)); four excluded smoke completed and only one of 24 measurement model-quartets accepted in bounded confirmation, no score. Independent Gemma gather uses existing 8 KiB table; ~0.27 vs ~0.88 s kernel gain did not survive the [whole-tokenizer screen](exploratory/README.md#gemma-bridge-gather-rejected). Reject the gather, including the hoisted-dispatch variant. |
 | 05 — decode/stream bundle | **Hold.** 206 library passes, two ignored. Earlier 14-model check compared against parent, not HF, before last edit. Separate stream restart and output-conversion hypotheses from the copy-loop work in lane 11. |
 | 06 — cold cache allocation/seed layout | **Reject bundle.** GPT-OSS first-encode RSS increase 4,572 vs 12,016 KiB, but Llama seed backing grew 3,908→5,120 KiB before encode. Snapshot zero-key assumption not enforced. Early release of serialized data repeats E13's failed Apple guard. |
 | 07 — 512×512 rank-ordered grid | **Reject prototype.** Did not build. Nominal table adds 2 MiB/model; JSON and snapshot compact-ID construction differed. No timing or parity result. |
@@ -30,8 +30,7 @@ Two separate correctness proposals, [#72](https://github.com/coder-2011/snaptoke
 and [#74](https://github.com/coder-2011/snaptokens/pull/74), are not part of
 #68–71. See [correctness](correctness/README.md) for tested heads and scope.
 
-At this audit cutoff, the residual Gemma gather (04) and decoder-copy (11)
-work, and follow-up timing for #70, had no final quiet decision. Do not
+At this audit cutoff, the residual decoder-copy (11) work and follow-up timing for #70 had no final quiet decision. Do not
 infer a pass from any partial run. The #72 warm Qwen control also produced
 [zero accepted quartets](correctness/scanner/qwen-final/quartets.jsonl) out
 of 12, so the previously observed +5.47% synthetic warm-time increase is unresolved. The

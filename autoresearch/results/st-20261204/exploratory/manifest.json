@@ -9,6 +9,17 @@
   "sha256": {
     "cache-simulation.txt": "d0b96ec5b34c8a6e894f31c6c5d5e0578b3b87c891d2d3abfa3a2e1173c8e3ae",
     "../candidates/w3-15/hash_base.tsv": "669463be4009935bc4987476b0954d8f65e6763c7218f34c42fee09961b28ebe",
-    "../candidates/w3-15/hash_new.tsv": "ea8e9fc617909c7e0cdd5327fbf10e072a377239e7ed1c20a82e3f99979ccdf8"
+    "../candidates/w3-15/hash_new.tsv": "ea8e9fc617909c7e0cdd5327fbf10e072a377239e7ed1c20a82e3f99979ccdf8",
+    "gemma-results.txt": "9caeb49b5d3688fa6f176d039b028db00bcb1a4c8a4009ad8b38906c259319b6"
+  },
+  "gemma_screen": {
+    "source_status": "local hoisted-dispatch experiment; exact committed source not attested",
+    "sha256": {
+      "gemma-eval-base": "3c9ca00385df4b042742ca4b2b3c06d111aace5aecd809c0ef2889bf6947d13a",
+      "gemma-eval-cand": "a29cb2483930a82cdb485af5a3941a8c688afd8b0dce18ffb5ccb029dd259297",
+      "gemma-eval.rs": "f91889cd4500bd0c06937f2f96e12fa92e9a3fecf784757141f2f53ab8aad209",
+      "gemma-run.sh": "fb099e5b1127859a341dba163e769ad505763ab99d3e059608cb998f5e5f932d",
+      "gemma-time.py": "3397d79d2dc46ca9b2b19c0f64391c53651fa07daafb101708c5f8f935a68509"
+    }
   }
 }

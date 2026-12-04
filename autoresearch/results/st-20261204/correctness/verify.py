@@ -1,5 +1,6 @@
 """Check archived counters and identities, without executing the campaign."""
 import csv
+import statistics
 import json
 import re
 from pathlib import Path
@@ -54,6 +55,10 @@ if __name__ == '__main__':
         assert ci['commit'] == sha
         statuses = {c['name']: c['conclusion'] for c in ci['checks']}
         assert statuses['rust'] == 'success' and statuses['benchmark-harness'] == 'failure'
+    retry = [json.loads(line) for line in lines('scanner/qwen-final/prior-guard-retry.jsonl')]
+    ratios = [row['arms']['candidate']['warm_ns'] / row['arms']['parent']['warm_ns']
+              for row in retry if (row['model'], row['shape']) == ('qwen-3', 'unicode')]
+    assert len(retry) == 16 and len(ratios) == 4 and round(statistics.median(ratios), 7) == 1.0547066
     rows = list(csv.DictReader(lines('native/completions.csv')))
     assert len([r for r in rows if r['build_group'] == 'original']) == 6
     follow = records('native/hashed-follow-up.json')['runs']
