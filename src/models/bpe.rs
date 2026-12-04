@@ -217,15 +217,27 @@ impl PackedVocabulary {
         if last != bytes.len() {
             return Err("invalid .st vocabulary arena length".into());
         }
-        for (id, pair) in offsets.windows(2).enumerate() {
-            let start = pair[0] as usize;
-            let end = pair[1] as usize;
-            if start > end || end > bytes.len() {
-                return Err("invalid .st vocabulary span".into());
+        // Validating the concatenation suffices if no offset splits a scalar.
+        let text = std::str::from_utf8(&bytes).map_err(|_| "invalid .st vocabulary utf-8")?;
+        let mut start = 0;
+        for (id, &end) in offsets[1..].iter().enumerate() {
+            let end = end as usize;
+            let token = bytes.get(start..end).ok_or("invalid .st vocabulary span")?;
+            if !text.is_char_boundary(end) {
+                return Err("invalid .st vocabulary utf-8".into());
             }
-            let token = std::str::from_utf8(&bytes[start..end])
-                .map_err(|_| "invalid .st vocabulary utf-8")?;
-            record_bmp_char(bmp_char_token, token, id as TokenId);
+            start = end;
+            // At scalar boundaries, the lead byte and span length identify exactly
+            // the single-scalar BMP tokens (excluding, e.g., "ab" and "éa").
+            let cp = match *token {
+                [a] => a as usize,
+                [a, b] if a >= 0xc2 => ((a as usize & 0x1f) << 6) | (b as usize & 0x3f),
+                [a, b, c] if a >= 0xe0 => {
+                    ((a as usize & 0x0f) << 12) | ((b as usize & 0x3f) << 6) | (c as usize & 0x3f)
+                }
+                _ => continue,
+            };
+            bmp_char_token[cp] = id as TokenId;
         }
         Ok(Self { bytes, offsets })
     }
@@ -331,25 +343,59 @@ impl VocabLookup {
         let capacity = capacity as usize;
         let mask = capacity - 1;
         let mut hashes = vec![EMPTY_VOCAB_HASH; capacity];
+        // Reuse the destination as scratch to check hashes in arena order. With
+        // exactly one entry per token, duplicate IDs leave some ID with the empty
+        // hash, which cannot match vocab_hash. This also proves full coverage.
+        let by_id = &mut hashes[..arena.len()];
+        for (&hash, &id) in stored_hashes.iter().zip(stored_ids) {
+            *by_id
+                .get_mut(id as usize)
+                .ok_or("invalid .st vocabulary lookup slot")? = hash;
+        }
+        let matches = |(id, hash): (usize, &mut u64)| {
+            std::mem::replace(hash, EMPTY_VOCAB_HASH) == vocab_hash(arena.bytes_at(id))
+        };
+        let serial = |by_id: &mut [u64]| by_id.iter_mut().enumerate().all(matches);
+        let workers = if by_id.len() >= 16_384 {
+            std::thread::available_parallelism()
+                .map_or(1, |n| n.get().min(8).min(by_id.len() / 8192))
+        } else {
+            1
+        };
+        let valid = if workers > 1 {
+            use rayon::prelude::*;
+            // A loader may fork after this returns. Never initialize a persistent
+            // thread pool here that child processes would inherit without workers.
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build_scoped(
+                    |thread| thread.run(),
+                    |pool| {
+                        pool.install(|| {
+                            by_id
+                                .par_iter_mut()
+                                .enumerate()
+                                .with_min_len(2048)
+                                .all(matches)
+                        })
+                    },
+                )
+                .unwrap_or_else(|_| serial(by_id))
+        } else {
+            serial(by_id)
+        };
+        if !valid {
+            return Err("invalid .st vocabulary lookup slot".into());
+        }
+
         let mut ids = vec![0u32; capacity];
-        let mut seen = vec![false; arena.len()];
         for ((&slot, &hash), &id) in slots.iter().zip(stored_hashes).zip(stored_ids) {
             let index = slot as usize;
-            if index >= capacity
-                || hashes[index] != EMPTY_VOCAB_HASH
-                || hash == EMPTY_VOCAB_HASH
-                || id as usize >= arena.len()
-                || seen[id as usize]
-                || hash != vocab_hash(arena.bytes_at(id as usize))
-            {
+            if index >= capacity || hashes[index] != EMPTY_VOCAB_HASH {
                 return Err("invalid .st vocabulary lookup slot".into());
             }
             hashes[index] = hash;
             ids[index] = id;
-            seen[id as usize] = true;
-        }
-        if seen.iter().any(|&present| !present) {
-            return Err("invalid .st vocabulary lookup coverage".into());
         }
 
         let first_empty = hashes
