@@ -34,5 +34,5 @@ At this audit cutoff, the residual Gemma gather (04) and decoder-copy (11)
 work, and follow-up timing for #70, had no final quiet decision. Do not
 infer a pass from any partial run. The #72 warm Qwen control also produced
 [zero accepted quartets](correctness/scanner/qwen-final/quartets.jsonl) out
-of 12, so the previously observed warm-time increase is unresolved. The
+of 12, so the previously observed +5.47% synthetic warm-time increase is unresolved. The
 four draft source PRs in the inventory are not a combined release candidate.
