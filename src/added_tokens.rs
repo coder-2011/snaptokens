@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fmt;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use daachorse::{DoubleArrayAhoCorasick, DoubleArrayAhoCorasickBuilder};
@@ -9,6 +10,10 @@ use icu_properties::{
 };
 
 use crate::{json_structs::AddedTokenConfig, normalizers::Normalizer, unchecked_vec::UncheckedVec};
+
+mod start_bytes;
+
+use start_bytes::{Candidates, StartPositions};
 
 struct AddedTokenMatcher {
     daac: DoubleArrayAhoCorasick<u32>,
@@ -80,14 +85,12 @@ impl AddedTokenMatcher {
         })
     }
 
-    // Positions holding a start byte, for sets too large for `memchr3` but sparse enough
-    // that probing each candidate beats a full automaton scan.
-    fn start_positions<'b>(&'b self, bytes: &'b [u8]) -> impl Iterator<Item = usize> + 'b {
-        bytes
-            .iter()
-            .enumerate()
-            .filter(|&(_, &byte)| self.start_set[byte as usize])
-            .map(|(index, _)| index)
+    fn start_positions<'a>(&'a self, bytes: &'a [u8]) -> StartPositions<'a> {
+        StartPositions {
+            needles: &self.start_bytes,
+            start_set: &self.start_set,
+            bytes,
+        }
     }
 
     #[inline]
@@ -494,26 +497,29 @@ impl AddedTokens {
         &self,
         input: &str,
         matcher: &AddedTokenMatcher,
-        candidates: impl Iterator<Item = usize>,
+        candidates: impl Candidates,
     ) -> bool {
         let mut prev_match_end = 0;
-        for pos in candidates {
-            if pos < prev_match_end || !matcher.may_start_at(input.as_bytes(), pos) {
-                continue;
-            }
-            let window_end = input.ceil_char_boundary(pos.saturating_add(matcher.max_token_len));
-            let window = &input[pos..window_end];
-            if let Some(m) = matcher.daac.leftmost_find_iter(window).next()
-                && m.start() == 0
-            {
-                let match_end = pos + m.end();
-                prev_match_end = match_end;
-                if self.is_single_word_match(input, m.value(), pos, match_end) {
-                    return true;
+        candidates
+            .visit(|pos| {
+                if pos < prev_match_end || !matcher.may_start_at(input.as_bytes(), pos) {
+                    return ControlFlow::Continue(());
                 }
-            }
-        }
-        false
+                let window_end =
+                    input.ceil_char_boundary(pos.saturating_add(matcher.max_token_len));
+                let window = &input[pos..window_end];
+                if let Some(m) = matcher.daac.leftmost_find_iter(window).next()
+                    && m.start() == 0
+                {
+                    let match_end = pos + m.end();
+                    prev_match_end = match_end;
+                    if self.is_single_word_match(input, m.value(), pos, match_end) {
+                        return ControlFlow::Break(());
+                    }
+                }
+                ControlFlow::Continue(())
+            })
+            .is_break()
     }
 
     fn split_with<'a>(
@@ -590,15 +596,15 @@ impl AddedTokens {
         &self,
         input: &'a str,
         matcher: &AddedTokenMatcher,
-        candidates: impl Iterator<Item = usize>,
+        candidates: impl Candidates,
         mut emit: impl FnMut(Segment<'a>),
     ) {
         let mut prev_match_end = 0;
         let mut prev_end = 0;
 
-        for pos in candidates {
+        let _ = candidates.visit(|pos| {
             if pos < prev_match_end || !matcher.may_start_at(input.as_bytes(), pos) {
-                continue;
+                return ControlFlow::Continue(());
             }
             let window_end = input.ceil_char_boundary(pos + matcher.max_token_len);
             let window = &input[pos..window_end];
@@ -608,7 +614,7 @@ impl AddedTokens {
                 let match_end = pos + m.end();
                 prev_match_end = match_end;
                 if !self.is_single_word_match(input, m.value(), pos, match_end) {
-                    continue;
+                    return ControlFlow::Continue(());
                 }
                 let (start, end) = self.strip_bounds(input, m.value(), pos, match_end, prev_end);
                 if start > prev_end {
@@ -617,7 +623,8 @@ impl AddedTokens {
                 emit(Segment::Token(m.value()));
                 prev_end = end;
             }
-        }
+            ControlFlow::Continue(())
+        });
 
         if prev_end < input.len() {
             emit(Segment::Text(&input[prev_end..]));
@@ -732,6 +739,39 @@ mod tests {
             rstrip: false,
             normalized: false,
             special: false,
+        }
+    }
+
+    #[test]
+    fn sparse_prefilter_preserves_utf8_boundaries_and_match_order() {
+        let mut configs = [
+            make_config(1, "\n"),
+            make_config(2, "\n\n"),
+            make_config(3, "<tag>"),
+            make_config(4, "[word]"),
+            make_config(5, "βeta"),
+            make_config(6, "▁foo"),
+        ];
+        configs[2].lstrip = true;
+        configs[2].rstrip = true;
+        configs[4].single_word = true;
+        let added = AddedTokens::from_configs(&configs).unwrap().unwrap();
+        let matcher = added.non_normalized.as_ref().unwrap();
+        for cut in [15, 16, 31, 32, 63, 64, 65, 127, 128] {
+            let pad = "x".repeat(cut);
+            for input in [
+                format!("{pad}βeta{pad}<[▁é"),
+                format!("{pad} <tag> \n\n[wrong] [word] βeta xβeta ▁foo\n"),
+                format!("{}{pad}βeta", "\n".repeat(cut)),
+            ] {
+                let mut expected = Vec::new();
+                added.split_full_scan(&input, matcher, |segment| expected.push(segment));
+                assert_eq!(added.split(&input), expected);
+                assert_eq!(
+                    added.has_match_non_normalized(&input),
+                    expected.iter().any(|segment| matches!(segment, Token(_))),
+                );
+            }
         }
     }
 
