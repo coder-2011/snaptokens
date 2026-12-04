@@ -1495,7 +1495,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn final_simd_window_matches_scalar_across_reanchored_seams() {
+    fn llama_final_window_preserves_punctuation_after_marks_and_newlines() {
+        let compare = |marks: usize, newlines: usize, slashes: usize, bangs: usize| {
+            let input = format!(
+                "A{}{}{}{}",
+                "\u{301}".repeat(marks),
+                "\n".repeat(newlines),
+                "/".repeat(slashes),
+                "!".repeat(bangs),
+            );
+            let mut expected = Vec::new();
+            scan_matches(&input, scan_llama::<false, 1>, |s, e| expected.push((s, e)));
+            let mut actual = Vec::new();
+            PatternId::for_each_match(PatternId::Llama, &input, |s, e| actual.push((s, e)));
+            assert_eq!(
+                actual, expected,
+                "{marks} marks, {newlines} newlines, {slashes} slashes, {bangs} bangs"
+            );
+        };
+        compare(12, 39, 14, 16);
+        for marks in [1, 11, 12, 13, 31, 32] {
+            for newlines in [1, 38, 39, 40, 63, 64, 65] {
+                for (slashes, bangs) in [(1, 1), (13, 15), (15, 17), (63, 65)] {
+                    compare(marks, newlines, slashes, bangs);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn final_simd_window_matches_scalar_across_piece_boundaries() {
         use PatternId::*;
         for prefix_len in 50..=73 {
             for edge in [

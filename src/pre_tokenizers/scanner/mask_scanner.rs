@@ -305,23 +305,8 @@ impl MaskState {
                     self.scan += 64;
                 }
                 if self.scan + 70 > len {
-                    let last_batch = len.saturating_sub(70);
-                    // Leave small tails to scalar scanning (24 usable bytes plus lookahead).
-                    if self.mask_base >= last_batch || len - self.pos < 30 {
-                        self.scalar_until = usize::MAX;
-                        continue;
-                    }
-                    // Anchor the last SIMD window at EOF rather than falling back on
-                    // a short grid window. Ignore any lanes preceding the proved boundary.
-                    self.scan = last_batch;
-                    // The replacement window may start in a piece already partly
-                    // scanned by the old grid (e.g. in the middle of CR/LF). Advance
-                    // exact scalar pieces past the leading carry region, then discard
-                    // all mask bits before that newly proved boundary.
-                    self.scalar_until = last_batch + 8;
-                    if self.pos < self.scalar_until {
-                        continue;
-                    }
+                    self.scalar_until = usize::MAX;
+                    continue;
                 }
                 let (usable, bad) = if self.pre_base == self.scan {
                     (self.pre_usable, self.pre_bad)
