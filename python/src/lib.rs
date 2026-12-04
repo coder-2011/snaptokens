@@ -4,11 +4,15 @@ use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 use serde::Serialize;
+use snaptokens::PostProcessed;
 use snaptokens::TruncationDirection as Direction;
 use snaptokens::json_structs::{
     LoadError, PaddingParams, PaddingStrategy, PostProcessorConfig, TokenizerJson,
     TruncationParams, TruncationStrategy,
 };
+
+/// Shortest single-row decode whose work justifies releasing the GIL.
+const GIL_RELEASE_MIN_DECODE_IDS: usize = 64;
 
 #[derive(Clone)]
 enum Metadata<T> {
@@ -106,11 +110,23 @@ pub struct PyEncoding {
 impl PyEncoding {
     /// Creates an encoding from IDs and an optional attention mask.
     pub fn make(ids: Vec<u32>, attention_mask: Option<Vec<u32>>) -> Self {
+        let mut encoding = Self::zero_meta(ids, 1);
+        if let Some(mask) = attention_mask {
+            encoding.attention_mask = Metadata::Values(mask);
+        }
+        encoding
+    }
+
+    /// Creates an encoding whose type IDs and special-token mask are all zeros.
+    ///
+    /// Both rows stay lazily repeated, so callers that know single-sequence
+    /// post-processing produced no metadata pay no per-token allocation.
+    pub fn zero_meta(ids: Vec<u32>, n_sequences: usize) -> Self {
         let n = ids.len();
         Self {
             type_ids: Metadata::Repeated { value: 0, len: n },
             special_tokens_mask: Metadata::Repeated { value: 0, len: n },
-            n_sequences: 1,
+            n_sequences,
             _sequence_ids: Metadata::Repeated {
                 value: Some(0),
                 len: n,
@@ -120,8 +136,28 @@ impl PyEncoding {
                 len: n,
             },
             ids,
-            attention_mask: attention_mask
-                .map_or(Metadata::Repeated { value: 1, len: n }, Metadata::Values),
+            attention_mask: Metadata::Repeated { value: 1, len: n },
+            truncated: false,
+        }
+    }
+
+    /// Creates an encoding carrying post-processed per-token metadata.
+    pub fn from_processed(processed: PostProcessed, n_sequences: usize) -> Self {
+        let n = processed.ids.len();
+        Self {
+            type_ids: Metadata::Values(processed.type_ids),
+            special_tokens_mask: Metadata::Values(processed.special_tokens_mask),
+            n_sequences,
+            _sequence_ids: Metadata::Repeated {
+                value: Some(0),
+                len: n,
+            },
+            _word_ids: Metadata::Repeated {
+                value: None,
+                len: n,
+            },
+            ids: processed.ids,
+            attention_mask: Metadata::Repeated { value: 1, len: n },
             truncated: false,
         }
     }
@@ -170,7 +206,8 @@ impl PyEncoding {
         self.ids.resize(self.ids.len() + count, pad_id);
         self.attention_mask.pad(0, count, false);
         self.type_ids.pad(pad_type_id, count, false);
-        self.special_tokens_mask.pad(0, count, false);
+        // Hugging Face marks padding positions as special tokens.
+        self.special_tokens_mask.pad(1, count, false);
         self._sequence_ids.pad(None, count, false);
         self._word_ids.pad(None, count, false);
     }
@@ -182,7 +219,7 @@ impl PyEncoding {
         self.ids[..count].fill(pad_id);
         self.attention_mask.pad(0, count, true);
         self.type_ids.pad(pad_type_id, count, true);
-        self.special_tokens_mask.pad(0, count, true);
+        self.special_tokens_mask.pad(1, count, true);
         self._sequence_ids.pad(None, count, true);
         self._word_ids.pad(None, count, true);
     }
@@ -470,7 +507,7 @@ fn parse_truncation_strategy(value: &str) -> PyResult<TruncationStrategy> {
         "longest_first" => Ok(TruncationStrategy::LongestFirst),
         "only_first" => Ok(TruncationStrategy::OnlyFirst),
         "only_second" => Err(PyNotImplementedError::new_err(
-            "only_second requires pair encoding",
+            "only_second requires pair truncation, which is not supported",
         )),
         _ => Err(PyValueError::new_err("unknown truncation strategy")),
     }
@@ -486,13 +523,35 @@ fn validate_truncation(truncation: &TruncationParams) -> PyResult<()> {
     Ok(())
 }
 
+/// Post-processed token IDs, carrying metadata only when it is not all zeros.
+enum Processed {
+    /// IDs whose type IDs and special-token mask are all zeros.
+    Zero(Vec<u32>),
+    /// IDs with aligned per-token metadata.
+    Typed(PostProcessed),
+}
+
+impl Processed {
+    /// Number of token IDs in this row.
+    fn len(&self) -> usize {
+        match self {
+            Self::Zero(ids) => ids.len(),
+            Self::Typed(processed) => processed.ids.len(),
+        }
+    }
+}
+
 fn build_encoding(
-    ids: Vec<u32>,
+    processed: Processed,
+    n_sequences: usize,
     pad: Option<&PaddingParams>,
     target: usize,
     truncated: bool,
 ) -> PyEncoding {
-    let mut enc = PyEncoding::make(ids, None);
+    let mut enc = match processed {
+        Processed::Zero(ids) => PyEncoding::zero_meta(ids, n_sequences),
+        Processed::Typed(processed) => PyEncoding::from_processed(processed, n_sequences),
+    };
     enc.truncated = truncated;
     if let Some(p) = pad {
         let deficit = target.saturating_sub(enc.ids.len());
@@ -558,7 +617,7 @@ impl TokenizerState {
             .transpose()
     }
 
-    fn encode(&self, input: &str, add_special_tokens: bool) -> Result<(Vec<u32>, bool), String> {
+    fn encode(&self, input: &str, add_special_tokens: bool) -> Result<(Processed, bool), String> {
         let (ids, truncated) =
             if let Some((max_tokens, direction)) = self.content_limit(add_special_tokens)? {
                 self.inner
@@ -570,7 +629,40 @@ impl TokenizerState {
                     false,
                 )
             };
-        Ok((self.inner.post_process(ids, add_special_tokens), truncated))
+        Ok((self.post_process(ids, add_special_tokens), truncated))
+    }
+
+    /// Applies single-sequence post-processing, skipping metadata when it is
+    /// known to be all zeros so no per-token rows are allocated.
+    fn post_process(&self, ids: Vec<u32>, add_special_tokens: bool) -> Processed {
+        if self.zero_meta(add_special_tokens) {
+            Processed::Zero(self.inner.post_process(ids, add_special_tokens))
+        } else {
+            self.typed(ids, add_special_tokens)
+        }
+    }
+
+    fn typed(&self, ids: Vec<u32>, add_special_tokens: bool) -> Processed {
+        Processed::Typed(self.inner.post_process_meta(ids, add_special_tokens))
+    }
+
+    /// Whether single-sequence post-processing leaves both metadata rows zero.
+    fn zero_meta(&self, add_special_tokens: bool) -> bool {
+        self.inner
+            .post_processor()
+            .is_none_or(|processor| processor.single_meta_is_zero(add_special_tokens))
+    }
+
+    fn encode_pair(
+        &self,
+        first: &str,
+        second: &str,
+        add_special_tokens: bool,
+    ) -> Result<PostProcessed, String> {
+        self.reject_pair_truncation()?;
+        self.inner
+            .encode_pair(first, second, add_special_tokens)
+            .map_err(|e| e.to_string())
     }
 
     fn pad_target(&self, n: usize) -> usize {
@@ -586,10 +678,46 @@ impl TokenizerState {
         &self,
         inputs: &[String],
         add_special_tokens: bool,
-    ) -> Result<Vec<(Vec<u32>, bool)>, String> {
+    ) -> Result<Vec<(Processed, bool)>, String> {
         if inputs.is_empty() {
             return Ok(Vec::new());
         }
+        if self.zero_meta(add_special_tokens) {
+            return self
+                .encode_batch_ids(inputs, add_special_tokens)
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|(ids, truncated)| (Processed::Zero(ids), truncated))
+                        .collect()
+                });
+        }
+        if let Some((max_tokens, direction)) = self.content_limit(add_special_tokens)? {
+            return self
+                .inner
+                .encode_batch_with_limit(inputs, max_tokens, direction)
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|(ids, truncated)| (self.typed(ids, add_special_tokens), truncated))
+                        .collect()
+                })
+                .map_err(|e| e.to_string());
+        }
+        self.inner
+            .encode_batch_meta(inputs, add_special_tokens)
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| (Processed::Typed(row), false))
+                    .collect()
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Encodes a batch into plain ID rows, without building per-token metadata.
+    fn encode_batch_ids(
+        &self,
+        inputs: &[String],
+        add_special_tokens: bool,
+    ) -> Result<Vec<(Vec<u32>, bool)>, String> {
         if let Some((max_tokens, direction)) = self.content_limit(add_special_tokens)? {
             return self
                 .inner
@@ -607,6 +735,13 @@ impl TokenizerState {
             .encode_batch(inputs, add_special_tokens)
             .map(|rows| rows.into_iter().map(|ids| (ids, false)).collect())
             .map_err(|e| e.to_string())
+    }
+
+    fn reject_pair_truncation(&self) -> Result<(), String> {
+        if self.truncation.is_some() {
+            return Err("pair encoding does not support truncation".into());
+        }
+        Ok(())
     }
 
     fn update_post_processor(&mut self, config: Option<PostProcessorConfig>) -> PyResult<()> {
@@ -859,22 +994,42 @@ impl PyTokenizer {
     /// Run the full encoding pipeline.
     ///
     /// Truncation and padding configured via `enable_truncation` /
-    /// `enable_padding` are applied before returning.
-    #[pyo3(signature = (input, add_special_tokens = true))]
+    /// `enable_padding` are applied before returning. `pair` encodes a second
+    /// sequence through the configured pair post-processing; truncation is not
+    /// supported for pairs.
+    #[pyo3(signature = (input, add_special_tokens = true, *, pair = None))]
     fn encode(
         &self,
         input: &str,
         add_special_tokens: bool,
+        pair: Option<&str>,
         py: Python<'_>,
     ) -> PyResult<Py<PyEncoding>> {
+        if pair.is_some() && self.read().truncation.is_some() {
+            return Err(PyNotImplementedError::new_err(
+                "pair encoding does not support truncation; call no_truncation() first",
+            ));
+        }
         // Release state before reacquiring the GIL: a setter may hold the GIL while waiting for state.
         let encoding = py
             .allow_threads(|| {
                 let state = self.read();
-                let (ids, truncated) = state.encode(input, add_special_tokens)?;
-                let target = state.pad_target(ids.len());
+                if let Some(pair) = pair {
+                    let processed = state.encode_pair(input, pair, add_special_tokens)?;
+                    let target = state.pad_target(processed.ids.len());
+                    return Ok(build_encoding(
+                        Processed::Typed(processed),
+                        2,
+                        state.padding.as_ref(),
+                        target,
+                        false,
+                    ));
+                }
+                let (processed, truncated) = state.encode(input, add_special_tokens)?;
+                let target = state.pad_target(processed.len());
                 Ok::<_, String>(build_encoding(
-                    ids,
+                    processed,
+                    1,
                     state.padding.as_ref(),
                     target,
                     truncated,
@@ -900,15 +1055,69 @@ impl PyTokenizer {
                 let state = self.read();
                 let batch = state.encode_batch(&inputs, add_special_tokens)?;
                 let pad_target = state.padding.as_ref().map(|_| {
-                    let max_len = batch.iter().map(|(ids, _)| ids.len()).max().unwrap_or(0);
+                    let max_len = batch
+                        .iter()
+                        .map(|(processed, _)| processed.len())
+                        .max()
+                        .unwrap_or(0);
                     state.pad_target(max_len)
                 });
                 Ok::<Vec<_>, String>(
                     batch
                         .into_iter()
-                        .map(|(ids, truncated)| {
-                            let target = pad_target.unwrap_or(ids.len());
-                            build_encoding(ids, state.padding.as_ref(), target, truncated)
+                        .map(|(processed, truncated)| {
+                            let target = pad_target.unwrap_or(processed.len());
+                            build_encoding(processed, 1, state.padding.as_ref(), target, truncated)
+                        })
+                        .collect(),
+                )
+            })
+            .map_err(PyValueError::new_err)?;
+        encodings
+            .into_iter()
+            .map(|encoding| Py::new(py, encoding))
+            .collect()
+    }
+
+    /// Encode a batch of sequence pairs in parallel.
+    ///
+    /// Truncation is not supported for pairs; padding (if enabled) pads the
+    /// batch to a uniform length.
+    #[pyo3(signature = (inputs, add_special_tokens = true))]
+    fn encode_pair_batch(
+        &self,
+        inputs: Vec<(String, String)>,
+        add_special_tokens: bool,
+        py: Python<'_>,
+    ) -> PyResult<Vec<Py<PyEncoding>>> {
+        if self.read().truncation.is_some() {
+            return Err(PyNotImplementedError::new_err(
+                "pair encoding does not support truncation; call no_truncation() first",
+            ));
+        }
+        let encodings = py
+            .allow_threads(|| {
+                let state = self.read();
+                state.reject_pair_truncation()?;
+                let rows = state
+                    .inner
+                    .encode_pair_batch(&inputs, add_special_tokens)
+                    .map_err(|e| e.to_string())?;
+                let pad_target = state.padding.as_ref().map(|_| {
+                    let max_len = rows.iter().map(|p| p.ids.len()).max().unwrap_or(0);
+                    state.pad_target(max_len)
+                });
+                Ok::<Vec<_>, String>(
+                    rows.into_iter()
+                        .map(|processed| {
+                            let target = pad_target.unwrap_or(processed.ids.len());
+                            build_encoding(
+                                Processed::Typed(processed),
+                                2,
+                                state.padding.as_ref(),
+                                target,
+                                false,
+                            )
                         })
                         .collect(),
                 )
@@ -935,7 +1144,7 @@ impl PyTokenizer {
             .allow_threads(|| {
                 let state = self.read();
                 let (ids, lengths) = if state.truncation.is_some() {
-                    let rows = state.encode_batch(&inputs, add_special_tokens)?;
+                    let rows = state.encode_batch_ids(&inputs, add_special_tokens)?;
                     let lengths: Vec<usize> = rows.iter().map(|(ids, _)| ids.len()).collect();
                     let mut ids = Vec::with_capacity(lengths.iter().sum());
                     for (row, _) in rows {
@@ -971,10 +1180,11 @@ impl PyTokenizer {
         Ok((PyBytes::new(py, id_bytes), PyBytes::new(py, offset_bytes)))
     }
 
-    /// Apply the post-processor to an existing encoding.
+    /// Apply the post-processor to an existing encoding or encoding pair.
     ///
     /// When `add_special_tokens` is true the post-processor inserts special
-    /// tokens (BOS/EOS/etc.).  Pair encodings are not supported.
+    /// tokens (BOS/EOS/etc.). A `pair` encoding routes through the configured
+    /// pair post-processing.
     #[pyo3(signature = (encoding, pair = None, add_special_tokens = true))]
     fn post_process(
         &self,
@@ -983,33 +1193,73 @@ impl PyTokenizer {
         add_special_tokens: bool,
         py: Python<'_>,
     ) -> PyResult<Py<PyEncoding>> {
-        if pair.is_some() {
-            return Err(PyNotImplementedError::new_err(
-                "pair post-processing is not supported by snaptokens",
-            ));
+        if let Some(pair) = pair {
+            // Hugging Face truncates inside post_process; reject rather than diverge.
+            if self.read().truncation.is_some() {
+                return Err(PyNotImplementedError::new_err(
+                    "pair post-processing does not support truncation; call no_truncation() first",
+                ));
+            }
+            let (first, first_truncated) = {
+                let enc = encoding.borrow(py);
+                (enc.ids.clone(), enc.truncated)
+            };
+            let (second, second_truncated) = {
+                let enc = pair.borrow(py);
+                (enc.ids.clone(), enc.truncated)
+            };
+            let combined = self
+                .read()
+                .inner
+                .post_process_pair(first, second, add_special_tokens);
+            let mut processed = PyEncoding::from_processed(combined, 2);
+            processed.truncated = first_truncated || second_truncated;
+            return Py::new(py, processed);
         }
-        if !add_special_tokens {
-            return Ok(encoding);
-        }
-        let (ids, truncated) = {
+        let (ids, attention, input_mask, sequence_ids, word_ids, truncated) = {
             let enc = encoding.borrow(py);
-            (enc.ids.clone(), enc.truncated)
+            (
+                enc.ids.clone(),
+                enc.attention_mask.to_vec(),
+                enc.special_tokens_mask.to_vec(),
+                enc._sequence_ids.clone(),
+                enc._word_ids.clone(),
+                enc.truncated,
+            )
         };
-        let new_ids = self.read().inner.post_process(ids, true);
-        let mut processed = PyEncoding::make(new_ids, None);
+        // Applied at both flag values: templates stamp type IDs even without specials.
+        let mut meta = self.read().inner.post_process_meta(ids, add_special_tokens);
+        // When the length is unchanged, Hugging Face keeps the caller's per-token
+        // metadata under the stamped type IDs (e.g. padding attention and mask).
+        let preserved = (attention.len() == meta.ids.len() && input_mask.len() == meta.ids.len())
+            .then(|| {
+                for (stamped, input) in meta.special_tokens_mask.iter_mut().zip(&input_mask) {
+                    *stamped = (*stamped).max(*input);
+                }
+                attention
+            });
+        let mut processed = PyEncoding::from_processed(meta, 1);
+        if let Some(attention) = preserved {
+            processed.attention_mask = Metadata::Values(attention);
+            processed._sequence_ids = sequence_ids;
+            processed._word_ids = word_ids;
+        }
         processed.truncated = truncated;
         Py::new(py, processed)
     }
 
     /// Returns how many tokens single-sequence post-processing adds.
-    fn num_special_tokens_to_add(&self, is_pair: bool) -> PyResult<usize> {
+    fn num_special_tokens_to_add(&self, is_pair: bool) -> usize {
+        let state = self.read();
         if is_pair {
-            return Err(PyNotImplementedError::new_err(
-                "pair encodings are not supported by snaptokens",
-            ));
+            state
+                .inner
+                .post_process_pair(Vec::new(), Vec::new(), true)
+                .ids
+                .len()
+        } else {
+            state.inner.post_process(Vec::new(), true).len()
         }
-        let with_special = self.read().inner.post_process(vec![], true);
-        Ok(with_special.len())
     }
 
     /// Decode a list of token strings back into text using the decoder pipeline.
@@ -1026,26 +1276,42 @@ impl PyTokenizer {
 
     /// Decodes token IDs into text.
     #[pyo3(signature = (ids, skip_special_tokens = false))]
-    fn decode(&self, ids: Vec<u32>, skip_special_tokens: bool) -> PyResult<String> {
-        self.read()
-            .inner
-            .decode(&ids, skip_special_tokens)
-            .map_err(|error| PyValueError::new_err(error.to_string()))
+    fn decode(&self, ids: Vec<u32>, skip_special_tokens: bool, py: Python<'_>) -> PyResult<String> {
+        // Releasing the GIL costs more than it saves on trivial rows, so only
+        // long rows hand the interpreter to other threads.
+        if ids.len() < GIL_RELEASE_MIN_DECODE_IDS {
+            return self
+                .read()
+                .inner
+                .decode(&ids, skip_special_tokens)
+                .map_err(|error| PyValueError::new_err(error.to_string()));
+        }
+        py.allow_threads(|| {
+            self.read()
+                .inner
+                .decode(&ids, skip_special_tokens)
+                .map_err(|error| error.to_string())
+        })
+        .map_err(PyValueError::new_err)
     }
 
-    /// Decodes every token-ID row in order.
+    /// Decodes every token-ID row in order, in parallel across large batches.
     #[pyo3(signature = (sentences, skip_special_tokens = false))]
     fn decode_batch(
         &self,
         sentences: Vec<Vec<u32>>,
         skip_special_tokens: bool,
+        py: Python<'_>,
     ) -> PyResult<Vec<String>> {
-        let state = self.read();
-        sentences
-            .iter()
-            .map(|ids| state.inner.decode(ids, skip_special_tokens))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| PyValueError::new_err(error.to_string()))
+        py.allow_threads(|| {
+            let state = self.read();
+            let rows: Vec<&[u32]> = sentences.iter().map(Vec::as_slice).collect();
+            state
+                .inner
+                .decode_batch(&rows, skip_special_tokens)
+                .map_err(|error| error.to_string())
+        })
+        .map_err(PyValueError::new_err)
     }
 
     /// Returns the ID for exact token text, if present.
@@ -1073,6 +1339,32 @@ impl PyTokenizer {
 #[pyclass(name = "DecodeStream", module = "snaptokens._native")]
 struct PyDecodeStream {
     inner: snaptokens::DecodeStream,
+    /// Tokenizer object passed to the last `step`, if any.
+    source: Option<Py<PyAny>>,
+    /// Fast tokenizer resolved from `source`, so `_fast` is looked up once.
+    fast: Option<Py<PyTokenizer>>,
+}
+
+impl PyDecodeStream {
+    /// Returns the fast tokenizer behind `tokenizer`, reusing the cached one
+    /// while the caller keeps passing the same object.
+    fn resolve(
+        &mut self,
+        tokenizer: &Bound<'_, PyAny>,
+        py: Python<'_>,
+    ) -> PyResult<Py<PyTokenizer>> {
+        if let (Some(source), Some(fast)) = (&self.source, &self.fast)
+            && source.bind(py).as_ptr() == tokenizer.as_ptr()
+        {
+            return Ok(fast.clone_ref(py));
+        }
+        let fast = tokenizer
+            .extract::<Py<PyTokenizer>>()
+            .or_else(|_| tokenizer.getattr("_fast")?.extract::<Py<PyTokenizer>>())?;
+        self.source = Some(tokenizer.clone().unbind());
+        self.fast = Some(fast.clone_ref(py));
+        Ok(fast)
+    }
 }
 
 #[pymethods]
@@ -1083,6 +1375,8 @@ impl PyDecodeStream {
     fn new(ids: Option<Vec<u32>>, skip_special_tokens: bool) -> Self {
         Self {
             inner: snaptokens::DecodeStream::new(ids.unwrap_or_default(), skip_special_tokens),
+            source: None,
+            fast: None,
         }
     }
 
@@ -1100,10 +1394,7 @@ impl PyDecodeStream {
             id.extract::<Vec<u32>>()?
         };
 
-        let py_tok: Py<PyTokenizer> = tokenizer
-            .extract::<Py<PyTokenizer>>()
-            .or_else(|_| tokenizer.getattr("_fast")?.extract::<Py<PyTokenizer>>())?;
-
+        let py_tok = self.resolve(tokenizer, py)?;
         let tok = py_tok.borrow(py);
         let state = tok.read();
         self.inner
@@ -1150,7 +1441,13 @@ mod tests {
             strategy: PaddingStrategy::BatchLongest,
             pad_to_multiple_of: None,
         };
-        let enc = build_encoding(vec![10u32, 20, 30], Some(&pad), 5, false);
+        let enc = build_encoding(
+            Processed::Zero(vec![10u32, 20, 30]),
+            1,
+            Some(&pad),
+            5,
+            false,
+        );
 
         assert_eq!(enc.ids, vec![10u32, 20, 30, 0, 0]);
         assert_eq!(enc.attention_mask(), vec![1u32, 1, 1, 0, 0]);
@@ -1167,7 +1464,13 @@ mod tests {
             strategy: PaddingStrategy::BatchLongest,
             pad_to_multiple_of: None,
         };
-        let enc = build_encoding(vec![10u32, 20, 30], Some(&pad), 5, false);
+        let enc = build_encoding(
+            Processed::Zero(vec![10u32, 20, 30]),
+            1,
+            Some(&pad),
+            5,
+            false,
+        );
 
         assert_eq!(enc.ids, vec![0u32, 0, 10, 20, 30]);
         assert_eq!(enc.attention_mask(), vec![0u32, 0, 1, 1, 1]);

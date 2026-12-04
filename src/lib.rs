@@ -53,6 +53,8 @@ const RAGGED_CHUNKS_PER_WORKER: usize = 8;
 const SHORT_OUTPUT_BYTES: usize = 16 * 1024;
 // Smaller batches stay serial: pool dispatch would dominate their work.
 const PARALLEL_DECODE_MIN_IDS: usize = 2048;
+/// Smallest batch whose per-row post-processing is worth a Rayon fan-out.
+const PARALLEL_META_MIN_ROWS: usize = 32;
 
 fn output_capacity(input_bytes: usize) -> usize {
     if input_bytes <= SHORT_OUTPUT_BYTES {
@@ -70,7 +72,7 @@ pub use self::{
     },
     models::Model,
     normalizers::{Nfc, Normalizer, Replace},
-    post_processors::PostProcessor,
+    post_processors::{PostProcessed, PostProcessor},
     pre_tokenized::TruncationDirection,
     pre_tokenizers::{ByteLevel, PreTokenizer, Split, SplitBehavior},
 };
@@ -443,6 +445,78 @@ impl Tokenizer {
         match &self.post_processor {
             Some(pp) => pp.post_process_single(ids, add_special_tokens),
             None => ids,
+        }
+    }
+
+    /// Applies single-sequence post-processing, also returning per-token type
+    /// IDs and the special-token mask. IDs equal [`Self::post_process`].
+    pub fn post_process_meta(&self, ids: Vec<u32>, add_special_tokens: bool) -> PostProcessed {
+        match &self.post_processor {
+            Some(pp) => pp.post_process_single_meta(ids, add_special_tokens),
+            None => PostProcessed::untyped(ids),
+        }
+    }
+
+    /// Encodes a sequence pair, applying configured pair post-processing.
+    ///
+    /// A pair template drives the output when the post-processor defines one;
+    /// otherwise the sequences concatenate with the second typed `1`, matching
+    /// Hugging Face. Pair truncation and overflow are not supported.
+    pub fn encode_pair(
+        &self,
+        first: &str,
+        second: &str,
+        add_special_tokens: bool,
+    ) -> Result<PostProcessed, Error> {
+        let first = self.encode(first, false)?;
+        let second = self.encode(second, false)?;
+        Ok(self.post_process_pair(first, second, add_special_tokens))
+    }
+
+    /// Encodes a batch like [`Self::encode_batch`], returning aligned per-token
+    /// metadata rows. Post-processing parallelizes across substantial batches.
+    pub fn encode_batch_meta<S: AsRef<str> + Sync>(
+        &self,
+        inputs: &[S],
+        add_special_tokens: bool,
+    ) -> Result<Vec<PostProcessed>, Error> {
+        let rows = self.encode_batch(inputs, false)?;
+        if rows.len() < PARALLEL_META_MIN_ROWS {
+            return Ok(rows
+                .into_iter()
+                .map(|ids| self.post_process_meta(ids, add_special_tokens))
+                .collect());
+        }
+        Ok(rows
+            .into_par_iter()
+            .map(|ids| self.post_process_meta(ids, add_special_tokens))
+            .collect())
+    }
+
+    /// Encodes sequence pairs in input order, parallelizing across pairs.
+    pub fn encode_pair_batch<S: AsRef<str> + Sync>(
+        &self,
+        pairs: &[(S, S)],
+        add_special_tokens: bool,
+    ) -> Result<Vec<PostProcessed>, Error> {
+        pairs
+            .par_iter()
+            .map(|(first, second)| {
+                self.encode_pair(first.as_ref(), second.as_ref(), add_special_tokens)
+            })
+            .collect()
+    }
+
+    /// Applies configured pair post-processing to two encoded ID sequences.
+    pub fn post_process_pair(
+        &self,
+        first: Vec<u32>,
+        second: Vec<u32>,
+        add_special_tokens: bool,
+    ) -> PostProcessed {
+        match &self.post_processor {
+            Some(pp) => pp.post_process_pair(first, second, add_special_tokens),
+            None => post_processors::concat_pair(first, &second),
         }
     }
 
