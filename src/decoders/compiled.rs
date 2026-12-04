@@ -217,6 +217,68 @@ impl CompiledDecoder {
         &self.bytes[start..(end & OFFSET) as usize]
     }
 
+    pub(crate) fn is_byte_level(&self) -> bool {
+        matches!(self.plan, Plan::ByteLevel)
+    }
+
+    /// Appends the raw bytes from a known ByteLevel table without a capacity pass.
+    #[inline]
+    pub(crate) fn append_byte_level_ids(
+        &self,
+        tokenizer: &crate::Tokenizer,
+        ids: &[u32],
+        skip_special: bool,
+        out: &mut Vec<u8>,
+    ) {
+        let lookup = |id| {
+            token_bytes(
+                tokenizer.added_tokens.as_ref(),
+                &tokenizer.model,
+                id,
+                skip_special,
+            )
+        };
+        let skip_mask = ABSENT | if skip_special { SPECIAL } else { 0 };
+        self.decode_concat(ids, skip_mask, &lookup, out);
+    }
+
+    /// Reads only the trailing arena bytes required to inspect a final UTF-8 scalar.
+    pub(crate) fn byte_level_suffix<'a>(
+        &self,
+        tokenizer: &crate::Tokenizer,
+        ids: &[u32],
+        skip_special: bool,
+        suffix: &'a mut [u8; 4],
+    ) -> &'a [u8] {
+        let skip_mask = ABSENT | if skip_special { SPECIAL } else { 0 };
+        let mut start = suffix.len();
+        let mut scratch = Vec::new();
+        for &id in ids.iter().rev() {
+            let piece = match self.span(id) {
+                Some((start, end)) if end & skip_mask == 0 => self.piece(start, end),
+                Some(_) => continue,
+                None => {
+                    scratch.clear();
+                    let token = token_bytes(
+                        tokenizer.added_tokens.as_ref(),
+                        &tokenizer.model,
+                        id,
+                        skip_special,
+                    );
+                    self.append_untabled(token, &mut scratch);
+                    &scratch
+                }
+            };
+            let len = start.min(piece.len());
+            suffix[start - len..start].copy_from_slice(&piece[piece.len() - len..]);
+            start -= len;
+            if start == 0 {
+                break;
+            }
+        }
+        &suffix[start..]
+    }
+
     /// Decodes IDs with the same output as the generic decoder pipeline.
     pub(crate) fn decode(
         &self,

@@ -39,7 +39,14 @@ pub mod pre_tokenizers;
 mod st;
 mod unchecked_vec;
 
-use std::{borrow::Cow, path::Path, sync::OnceLock};
+use std::{
+    borrow::Cow,
+    path::Path,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use rayon::prelude::*;
 use serde_json::Value;
@@ -134,6 +141,8 @@ pub struct Tokenizer {
     needs_vocab_splitting: bool,
     // Built on the first decode, so loading and encode-only use pay nothing.
     compiled_decoder: OnceLock<Option<CompiledDecoder>>,
+    // Kept after the compiled decoder so this stream-only key stays off its hot path.
+    decode_identity: u64,
 }
 
 /// Selects the loading policy for [`TokenizerJson::load_file_with`].
@@ -169,6 +178,22 @@ impl Tokenizer {
                 .as_ref()
                 .is_some_and(PreTokenizer::contains_byte_level);
 
+        static NEXT_DECODE_IDENTITY: AtomicU64 = AtomicU64::new(1);
+        let mut decode_identity = NEXT_DECODE_IDENTITY.load(Ordering::Relaxed);
+        loop {
+            let next = decode_identity
+                .checked_add(1)
+                .expect("exhausted tokenizer decode identities");
+            match NEXT_DECODE_IDENTITY.compare_exchange_weak(
+                decode_identity,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(current) => decode_identity = current,
+            }
+        }
         Ok(Self {
             added_tokens,
             normalizer,
@@ -178,6 +203,7 @@ impl Tokenizer {
             decoder,
             needs_vocab_splitting,
             compiled_decoder: OnceLock::new(),
+            decode_identity,
         })
     }
 
@@ -548,6 +574,18 @@ impl Tokenizer {
             self.added_tokens.as_ref(),
             &self.model,
         )
+    }
+
+    #[inline]
+    fn decode_identity(&self) -> u64 {
+        self.decode_identity
+    }
+
+    fn compiled_byte_level(&self) -> Option<&CompiledDecoder> {
+        self.compiled_decoder
+            .get_or_init(|| self.compile_decoder())
+            .as_ref()
+            .filter(|compiled| compiled.is_byte_level())
     }
 
     /// Decodes through the step-by-step pipeline for decoders without a compiled table.

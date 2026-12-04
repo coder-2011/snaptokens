@@ -1,4 +1,6 @@
-use crate::Tokenizer;
+use crate::{Tokenizer, decoders::CompiledDecoder};
+
+const REPLACEMENT: char = '\u{FFFD}';
 
 /// Stateful incremental decoder that waits for valid UTF-8 before yielding text.
 pub struct DecodeStream {
@@ -6,6 +8,19 @@ pub struct DecodeStream {
     ids: Vec<u32>,
     prefix: String,
     prefix_index: usize,
+    state: StreamState,
+}
+
+enum StreamState {
+    Uninitialized,
+    ByteLevel(ByteLevelState),
+    Generic,
+}
+
+struct ByteLevelState {
+    identity: u64,
+    prefix_bytes: Vec<u8>,
+    pending_bytes: Vec<u8>,
 }
 
 impl DecodeStream {
@@ -16,6 +31,7 @@ impl DecodeStream {
             ids,
             prefix: String::new(),
             prefix_index: 0,
+            state: StreamState::Uninitialized,
         }
     }
 
@@ -25,15 +41,160 @@ impl DecodeStream {
         tokenizer: &Tokenizer,
         token_ids: Vec<u32>,
     ) -> Result<Option<String>, String> {
-        decode_stream_step(
+        self.step_slice(tokenizer, &token_ids)
+    }
+
+    /// Appends one ID without allocating an input vector.
+    #[inline]
+    pub fn step_one(&mut self, tokenizer: &Tokenizer, id: u32) -> Result<Option<String>, String> {
+        self.step_slice(tokenizer, std::slice::from_ref(&id))
+    }
+
+    /// Appends borrowed IDs and returns newly completed text, if any.
+    pub fn step_slice(
+        &mut self,
+        tokenizer: &Tokenizer,
+        token_ids: &[u32],
+    ) -> Result<Option<String>, String> {
+        match &mut self.state {
+            StreamState::ByteLevel(state) if state.identity == tokenizer.decode_identity() => {
+                // The same immutable tokenizer already initialized this ByteLevel table.
+                let decoder = tokenizer.compiled_decoder.get().unwrap().as_ref().unwrap();
+                // An empty prefix is re-primed on each step by the overlap algorithm.
+                if state.prefix_bytes.is_empty() && state.pending_bytes.is_empty() {
+                    self.prefix_index = self.ids.len();
+                }
+                return Ok(state.append(
+                    decoder,
+                    tokenizer,
+                    self.skip_special_tokens,
+                    token_ids,
+                    &mut self.ids,
+                    &mut self.prefix_index,
+                ));
+            }
+            StreamState::Uninitialized => {
+                if let Some(decoder) = tokenizer.compiled_byte_level() {
+                    return Ok(self.start_byte_level(tokenizer, decoder, token_ids));
+                }
+                self.state = StreamState::Generic;
+            }
+            StreamState::ByteLevel(state) => {
+                // Preserve the old tokenizer's prefix even if it was moved or dropped.
+                self.prefix = String::from_utf8_lossy(&state.prefix_bytes).into_owned();
+                self.state = StreamState::Generic;
+            }
+            StreamState::Generic => {}
+        }
+        step_generic(
             tokenizer,
-            token_ids,
+            token_ids.iter().copied(),
             self.skip_special_tokens,
             &mut self.ids,
             &mut self.prefix,
             &mut self.prefix_index,
         )
     }
+
+    #[cold]
+    fn start_byte_level(
+        &mut self,
+        tokenizer: &Tokenizer,
+        decoder: &CompiledDecoder,
+        token_ids: &[u32],
+    ) -> Option<String> {
+        let prompt_len = self.ids.len();
+        let skip = self.skip_special_tokens;
+        let mut tail = [0; 4];
+        let clean_prompt = prompt_len == 0
+            || !ends_with_replacement(
+                decoder.byte_level_suffix(tokenizer, &self.ids, skip, &mut tail),
+            );
+        let mut state = ByteLevelState {
+            identity: tokenizer.decode_identity(),
+            prefix_bytes: Vec::new(),
+            pending_bytes: Vec::new(),
+        };
+        if clean_prompt {
+            self.prefix_index = prompt_len;
+        } else {
+            decoder.append_byte_level_ids(tokenizer, &self.ids, skip, &mut state.pending_bytes);
+        }
+        let output = state.append(
+            decoder,
+            tokenizer,
+            skip,
+            token_ids,
+            &mut self.ids,
+            &mut self.prefix_index,
+        );
+        if output.is_none() && clean_prompt && prompt_len != 0 {
+            // Usually the first step retires a clean prompt without decoding it.
+            // If no text was emitted, a later tokenizer switch can still need it.
+            decoder.append_byte_level_ids(
+                tokenizer,
+                &self.ids[..prompt_len],
+                skip,
+                &mut state.prefix_bytes,
+            );
+        }
+        self.state = StreamState::ByteLevel(state);
+        output
+    }
+}
+
+impl ByteLevelState {
+    #[inline]
+    fn append(
+        &mut self,
+        decoder: &CompiledDecoder,
+        tokenizer: &Tokenizer,
+        skip: bool,
+        token_ids: &[u32],
+        ids: &mut Vec<u32>,
+        prefix_index: &mut usize,
+    ) -> Option<String> {
+        decoder.append_byte_level_ids(tokenizer, token_ids, skip, &mut self.pending_bytes);
+        // A clean prefix ends on a UTF-8 boundary, so appended bytes cannot change
+        // its lossy decoding. Only validate/copy the new suffix, not the overlap.
+        let output = match std::str::from_utf8(&self.pending_bytes) {
+            Ok(text) if !text.is_empty() && !text.ends_with(REPLACEMENT) => text.to_owned(),
+            Err(err)
+                if err.error_len().is_some() && !ends_with_replacement(&self.pending_bytes) =>
+            {
+                String::from_utf8_lossy(&self.pending_bytes).into_owned()
+            }
+            _ => {
+                ids.extend_from_slice(token_ids);
+                return None;
+            }
+        };
+        // Retire the old prefix before appending IDs, so a large clean prompt
+        // is never reallocated just to discard it moments later.
+        drop(ids.drain(..*prefix_index));
+        ids.extend_from_slice(token_ids);
+        *prefix_index = ids.len();
+        std::mem::swap(&mut self.prefix_bytes, &mut self.pending_bytes);
+        self.pending_bytes.clear();
+        Some(output)
+    }
+}
+
+/// Whether lossy UTF-8 would end in U+FFFD, including a literal replacement.
+fn ends_with_replacement(bytes: &[u8]) -> bool {
+    let Some(&last) = bytes.last() else {
+        return false;
+    };
+    if last.is_ascii() {
+        return false;
+    }
+    // A valid final scalar is at most four bytes and starts at the last
+    // non-continuation byte. Earlier malformed bytes do not affect it.
+    let tail = &bytes[bytes.len().saturating_sub(4)..];
+    tail.iter()
+        .rposition(|byte| byte & 0xc0 != 0x80)
+        .and_then(|start| std::str::from_utf8(&tail[start..]).ok())
+        .is_none_or(|text| text.ends_with(REPLACEMENT))
 }
 
 /// Advances explicit incremental-decoder state, retaining incomplete UTF-8 until it resolves.
@@ -45,8 +206,24 @@ pub fn decode_stream_step(
     prefix: &mut String,
     prefix_index: &mut usize,
 ) -> Result<Option<String>, String> {
-    const REPLACEMENT: char = '\u{FFFD}';
+    step_generic(
+        tokenizer,
+        token_ids,
+        skip_special_tokens,
+        ids,
+        prefix,
+        prefix_index,
+    )
+}
 
+fn step_generic(
+    tokenizer: &Tokenizer,
+    token_ids: impl IntoIterator<Item = u32>,
+    skip_special_tokens: bool,
+    ids: &mut Vec<u32>,
+    prefix: &mut String,
+    prefix_index: &mut usize,
+) -> Result<Option<String>, String> {
     if prefix.is_empty() && !ids.is_empty() {
         let s = tokenizer
             .decode(ids, skip_special_tokens)
@@ -80,5 +257,34 @@ pub fn decode_stream_step(
         Ok(Some(new_text))
     } else {
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoding_stream_suffix_matches_lossy_utf8() {
+        let mut random = 0x9e37_79b9_u32;
+        for first in 0..=u8::MAX {
+            for second in 0..=u8::MAX {
+                let mut bytes = [first, second, 0, 0, 0, 0, 0, 0];
+                for byte in &mut bytes[2..] {
+                    random ^= random << 13;
+                    random ^= random >> 17;
+                    random ^= random << 5;
+                    *byte = random as u8;
+                }
+                for len in 0..=bytes.len() {
+                    let bytes = &bytes[..len];
+                    assert_eq!(
+                        ends_with_replacement(bytes),
+                        String::from_utf8_lossy(bytes).ends_with(REPLACEMENT),
+                        "{bytes:?}",
+                    );
+                }
+            }
+        }
     }
 }
