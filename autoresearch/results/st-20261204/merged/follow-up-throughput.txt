@@ -1,0 +1,23 @@
+  scalar_140      :   6.97ms ->   6.19ms (1.13x) |   43.1 MiB/s
+  scalar_64k      :  28.66ms ->  20.29ms (1.41x) |   98.6 MiB/s
+  batch32_140     :   8.31ms ->   5.02ms (1.66x) |  109.0 MiB/s
+  ragged512_140   :  15.20ms ->  10.91ms (1.39x) |  100.2 MiB/s
+  ragged1_64k     :  14.44ms ->   8.25ms (1.75x) |  242.5 MiB/s
+  ragged1_1m      :  42.76ms ->  18.47ms (2.31x) |  216.5 MiB/s
+
+=== New 86dcfea1 Absolute Throughputs (4 vCPU Xeon) ===
+  gpt-2          encode: ragged512= 114.6 MiB/s | single-1MiB= 237.9 MiB/s
+  qwen-3         encode: ragged512=  97.5 MiB/s | single-1MiB= 182.8 MiB/s
+  deepseek-v3-2  encode: ragged512= 105.1 MiB/s | single-1MiB= 206.3 MiB/s
+  gpt-oss        encode: ragged512= 107.7 MiB/s | single-1MiB= 166.4 MiB/s
+  minimax-m2-1   encode: ragged512=  75.0 MiB/s | single-1MiB= 171.0 MiB/s
+  glm-4-7        encode: ragged512= 102.9 MiB/s | single-1MiB= 173.9 MiB/s
+  gemma-3        encode: ragged512=  46.1 MiB/s | single-1MiB=  94.9 MiB/s
+  t5-base        encode: ragged512=  35.2 MiB/s | single-1MiB=  56.9 MiB/s
+
+=== New 86dcfea1 Decode Throughputs (4 vCPU Xeon) ===
+  gpt-2      decode: dec_4k_skip= 158.1 Mtok/s | dec_batch32_1k= 115.1 Mtok/s | dec_giant= 184.1 Mtok/s
+  qwen-3     decode: dec_4k_skip= 130.3 Mtok/s | dec_batch32_1k= 109.9 Mtok/s | dec_giant= 156.1 Mtok/s
+  gpt-oss    decode: dec_4k_skip= 129.3 Mtok/s | dec_batch32_1k= 108.3 Mtok/s | dec_giant= 123.6 Mtok/s
+  gemma-3    decode: dec_4k_skip= 107.0 Mtok/s | dec_batch32_1k= 106.0 Mtok/s | dec_giant= 116.6 Mtok/s
+  t5-base    decode: dec_4k_skip= 161.5 Mtok/s | dec_batch32_1k= 129.7 Mtok/s | dec_giant= 213.4 Mtok/s

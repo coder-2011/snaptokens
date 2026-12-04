@@ -1,0 +1,33 @@
+{
+  "host": "Apple M2, native aarch64-apple-darwin; runtime NEON present",
+  "method": "Exact selected test-result lines from filtered cargo test --lib at each separate source head. Standalone NEON smoke not added. No timings.",
+  "runs": [
+    {
+      "pr": 70,
+      "head": "eada7cf4180409df9d29ece2a60f79b877224c10",
+      "passed": 19,
+      "failed": 0,
+      "ignored": 0,
+      "file": "pr70-tests.txt",
+      "sha256": "796ae52512f4aa68dc36425ba95a357218204dbaf753c6e2d5545294a225e102"
+    },
+    {
+      "pr": 72,
+      "head": "631ca40b7131f7564a08f48bd01184d6cad547c5",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "file": "pr72-tests.txt",
+      "sha256": "42ed3aa0ecb072250c4aca5fab77382282faacd6696c6b90541d5830931bd37a"
+    },
+    {
+      "pr": 74,
+      "head": "dcf1b6d101fd5db054a3c84c5c2dc96bb15eeb18",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "file": "pr74-tests.txt",
+      "sha256": "e6986c9cdbb67e08711080ccad21dcd1e6eccae278ec11143218a6f16e0cba33"
+    }
+  ]
+}

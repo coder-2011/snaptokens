@@ -1,0 +1,70 @@
+{
+  "model": "qwen-3",
+  "results": {
+    "encode 1x128": {
+      "cpu_us": 3.849,
+      "alloc_calls": 3.0,
+      "alloc_bytes": 1664.0
+    },
+    "encode 1x4k": {
+      "cpu_us": 18.572,
+      "alloc_calls": 4.0,
+      "alloc_bytes": 16545.0
+    },
+    "encode_batch 32x140": {
+      "cpu_us": 42.093,
+      "alloc_calls": 47.0,
+      "alloc_bytes": 33112.0
+    },
+    "encode_batch 32x512": {
+      "cpu_us": 356.458,
+      "alloc_calls": 100.0,
+      "alloc_bytes": 128532.0
+    },
+    "encode_batch 8x4k": {
+      "cpu_us": 362.67,
+      "alloc_calls": 40.0,
+      "alloc_bytes": 139951.0
+    },
+    "encode_batch_flat 32x140": {
+      "cpu_us": 37.633,
+      "alloc_calls": 9.0,
+      "alloc_bytes": 24525.0
+    },
+    "encode_batch_flat 32x512": {
+      "cpu_us": 119.081,
+      "alloc_calls": 48.0,
+      "alloc_bytes": 117417.0
+    },
+    "encode_batch_flat 8x4k": {
+      "cpu_us": 184.278,
+      "alloc_calls": 17.0,
+      "alloc_bytes": 235228.0
+    },
+    "encode_batch_flat 1x64k": {
+      "cpu_us": 503.008,
+      "alloc_calls": 8.0,
+      "alloc_bytes": 598413.0
+    },
+    "decode 1x1k": {
+      "cpu_us": 18.138,
+      "alloc_calls": 3.0,
+      "alloc_bytes": 11108.0
+    },
+    "decode_batch 64x8": {
+      "cpu_us": 25.816,
+      "alloc_calls": 68.0,
+      "alloc_bytes": 5728.0
+    },
+    "decode_batch 32x1k": {
+      "cpu_us": 684.271,
+      "alloc_calls": 85.0,
+      "alloc_bytes": 362176.0
+    },
+    "DecodeStream 256": {
+      "cpu_us": 155.039,
+      "alloc_calls": 265.0,
+      "alloc_bytes": 1067.0
+    }
+  }
+}

@@ -1,0 +1,100 @@
+[
+  {
+    "name": "deepseek-r1",
+    "hf_repository": "deepseek-ai/DeepSeek-R1",
+    "revision": "56d4cbbb4d29f4355bab4b9a39ccb717a14ad5ad",
+    "json_sha256": "ecb6f9fc369894346f0511f4074ca75cee5cd5f3b06d02f1ba35fcd39f8e121d",
+    "st_sha256": "cd8ac9e5793b571562491332c408a9a1cfdd2a342502c7be44a00a33e5ddb3f8"
+  },
+  {
+    "name": "deepseek-v3-2",
+    "hf_repository": null,
+    "revision": null,
+    "json_sha256": "cd050be35cae877f8f0aa847f45aa87e23835a56ca32b29b28545597852784e5",
+    "st_sha256": "125629b16a92d9dc3d9bb0736d084357aa65f5c4a32f75621d27d3ca18f12843"
+  },
+  {
+    "name": "gemma-3",
+    "hf_repository": "unsloth/gemma-3-1b-it",
+    "revision": "5b11413a10db4e486ef16a20101fd028f8f2499c",
+    "json_sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795",
+    "st_sha256": "53c9c53e238c17e970b07208d2f11a0986eaa6cb4194c7d23a1e675dc393ded5"
+  },
+  {
+    "name": "glm-4-7",
+    "hf_repository": "zai-org/GLM-4.7",
+    "revision": "602d01efcdd332c5238ca4bcede555defbe83eb7",
+    "json_sha256": "9340665016419c825c4bdabbcc9acc43b7ca2c68ce142724afa829abb1be5efd",
+    "st_sha256": "f2466841244e5c9b5b46cd772192bdcf413525969b2e7be1189d5b219af5ab7c"
+  },
+  {
+    "name": "gpt-2",
+    "hf_repository": "openai-community/gpt2",
+    "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "json_sha256": "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6",
+    "st_sha256": "d8fdf0c3d9bb4ba4c9312caf7edebcceb92acf96996155dbe37423689cd0e63a"
+  },
+  {
+    "name": "gpt-oss",
+    "hf_repository": "openai/gpt-oss-20b",
+    "revision": "6cee5e81ee83917806bbde320786a8fb61efebee",
+    "json_sha256": "0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3",
+    "st_sha256": "276588d44cde5743c48d851c301cab2b41f447bbfe16f17de8ef4506054ab1cd"
+  },
+  {
+    "name": "llama-3",
+    "hf_repository": "NousResearch/Meta-Llama-3-8B",
+    "revision": "315b20096dc791d381d514deb5f8bd9c8d6d3061",
+    "json_sha256": "e134af98b985517b4f068e3755ae90d4e9cd2d45d328325dc503f1c6b2d06cc7",
+    "st_sha256": "491593cfaae36ddb40653bd3ac2e21eccf8b6bba09a77f3209862a0a860ee82f"
+  },
+  {
+    "name": "minimax-m2-1",
+    "hf_repository": "MiniMaxAI/MiniMax-M2.1",
+    "revision": "cd97f59135f37b2a6bf09356e485d5e4aeb7dc9c",
+    "json_sha256": "757622126525aeeb131756849d93298070ff3f0319c455ec8c5bb0f6b1cebbe8",
+    "st_sha256": "f6b8d823254b8ccd297ae01f2bb5c972f9583eafbfef8358f4c5799cc8f3c934"
+  },
+  {
+    "name": "mistral-nemo",
+    "hf_repository": "mistralai/Mistral-Nemo-Instruct-2407",
+    "revision": "04d8a90549d23fc6bd7f642064003592df51e9b3",
+    "json_sha256": "e11c71726323d33da7b8d6f6f269f1988931c0a52b7122bcdd8c05042974e0db",
+    "st_sha256": "e3d91d3bd494343fe9674171657b205681facc35ae6f2a6297bb07e892e65fbc"
+  },
+  {
+    "name": "nemotron-3",
+    "hf_repository": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+    "revision": "cbd3fa9f933d55ef16a84236559f4ee2a0526848",
+    "json_sha256": "c6021eb6847e682f89aa52d5eb6e8c7d902a23acfc8137e25211cf84828f1592",
+    "st_sha256": "1da7fe454d45fde298a31781897528929dfa7c1b7f898ce39a7e3c2ed9e28117"
+  },
+  {
+    "name": "phi-4-mini",
+    "hf_repository": "microsoft/Phi-4-mini-instruct",
+    "revision": "cfbefacb99257ffa30c83adab238a50856ac3083",
+    "json_sha256": "382cc235b56c725945e149cc25f191da667c836655efd0857b004320e90e91ea",
+    "st_sha256": "f2d5e99809a3840bdbbc2e8aad450525acf2f0ffee70bec2a046b6eea5b71911"
+  },
+  {
+    "name": "qwen-2-5",
+    "hf_repository": "Qwen/Qwen2.5-7B-Instruct",
+    "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+    "json_sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+    "st_sha256": "2a55179852f3068535fe4d3a19e89606efc2879aba6b77481018fa7e5372fad5"
+  },
+  {
+    "name": "qwen-3",
+    "hf_repository": "Qwen/Qwen3-0.6B",
+    "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "json_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "st_sha256": "4e0af490417e5c682c422747f747b90559673ebc3447d0f1351dd3d9142ae8f4"
+  },
+  {
+    "name": "t5-base",
+    "hf_repository": null,
+    "revision": null,
+    "json_sha256": "d2acde0d8d71dd30a711834b07781b9c89feaac33fd332f60507699282740066",
+    "st_sha256": "6ea0da79766c7b1784140953e168070f5fd16829363720d67088b76088410b3d"
+  }
+]

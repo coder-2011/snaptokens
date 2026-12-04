@@ -1,0 +1,70 @@
+verify deepseek-r1 ... OK
+verify deepseek-v3-2 ... OK
+verify gemma-3 ... OK
+verify glm-4-7 ... OK
+verify gpt-2 ... OK
+verify gpt-oss ... OK
+verify llama-3 ... OK
+verify minimax-m2-1 ... OK
+verify mistral-nemo ... OK
+verify nemotron-3 ... OK
+verify phi-4-mini ... OK
+verify qwen-2-5 ... OK
+verify qwen-3 ... OK
+verify t5-base ... OK
+>>> Suite: encode_fast (pairs=4, rounds=3)
+  gpt-2:scalar_140                     0.9965x [0.9524, 1.0237]  (   6.07ms ->    6.19ms) HWM:118.8->118.9MiB
+  gpt-2:scalar_64k                     0.9935x [0.9552, 1.1081]  (  20.20ms ->   20.01ms) HWM:119.7->119.8MiB
+  gpt-2:batch32_140                    1.0154x [0.9257, 1.0505]  (   5.08ms ->    4.93ms) HWM:120.0->120.1MiB
+  gpt-2:ragged512_140                  0.9878x [0.9734, 0.9988]  (  10.51ms ->   10.59ms) HWM:209.0->209.0MiB
+  gpt-2:ragged1_64k                    1.0240x [0.9647, 1.0480]  (   7.67ms ->    7.46ms) HWM:209.0->209.0MiB
+  gpt-2:ragged1_1m                     0.9567x [0.9150, 0.9971]  (  18.47ms ->   19.08ms) HWM:213.8->213.8MiB
+  gpt-2:cold_novel                     0.9967x [0.9647, 1.0160]  (  14.22ms ->   14.26ms) HWM:223.0->223.1MiB
+  qwen-3:scalar_140                    0.9610x [0.9346, 1.0493]  (   7.18ms ->    7.39ms) HWM:135.3->135.2MiB
+  qwen-3:scalar_64k                    1.0463x [0.9665, 1.0543]  (  24.99ms ->   24.29ms) HWM:135.3->135.2MiB
+  qwen-3:batch32_140                   1.0198x [0.9549, 1.0371]  (   5.65ms ->    5.62ms) HWM:135.3->135.2MiB
+  qwen-3:ragged512_140                 0.9857x [0.9640, 1.0333]  (  12.29ms ->   12.26ms) HWM:223.8->223.7MiB
+  qwen-3:ragged1_64k                   1.0570x [1.0454, 1.1298]  (   9.66ms ->    9.04ms) HWM:223.8->223.7MiB  <-- WIN
+  qwen-3:ragged1_1m                    1.0410x [1.0064, 1.0894]  (  23.21ms ->   22.12ms) HWM:227.6->227.9MiB
+  qwen-3:ragged1_1m_markup             0.9431x [0.8849, 1.0741]  (  21.23ms ->   22.48ms) HWM:231.0->230.8MiB
+  qwen-3:ragged1_1m_added              1.0973x [0.8977, 1.3013]  (  12.57ms ->   11.86ms) HWM:354.1->353.7MiB
+  qwen-3:cold_novel                    1.0018x [0.9959, 1.0139]  (  15.14ms ->   15.09ms) HWM:354.1->353.7MiB
+  gpt-oss:scalar_140                   1.0019x [0.9760, 1.0220]  (   7.04ms ->    7.02ms) HWM:173.7->173.6MiB
+  gpt-oss:scalar_64k                   1.0275x [0.9574, 1.0729]  (  31.67ms ->   31.18ms) HWM:173.7->173.6MiB
+  gpt-oss:batch32_140                  1.0346x [0.9517, 1.0744]  (   6.84ms ->    6.61ms) HWM:173.7->173.6MiB
+  gpt-oss:ragged512_140                1.0023x [0.9637, 1.1501]  (  10.65ms ->   10.60ms) HWM:244.0->243.8MiB
+  gpt-oss:ragged1_64k                  1.0064x [0.9796, 1.0290]  (   9.20ms ->    9.13ms) HWM:244.1->243.9MiB
+  gpt-oss:ragged1_1m                   1.0825x [0.9630, 1.1687]  (  24.85ms ->   22.95ms) HWM:247.9->247.3MiB
+  gpt-oss:ragged1_1m_markup            0.9792x [0.9148, 1.0511]  (  21.02ms ->   21.33ms) HWM:250.5->250.6MiB
+  gpt-oss:ragged1_1m_added             1.3303x [0.8092, 1.4261]  (  14.28ms ->   11.07ms) HWM:568.0->565.1MiB
+  gpt-oss:cold_novel                   0.9985x [0.9797, 1.0144]  (  26.14ms ->   26.34ms) HWM:568.0->565.1MiB
+  minimax-m2-1:scalar_140              0.9999x [0.9205, 1.0457]  (   8.24ms ->    8.40ms) HWM:142.3->142.2MiB
+  minimax-m2-1:scalar_64k              1.0783x [1.0208, 1.1203]  (  30.08ms ->   27.30ms) HWM:142.3->142.2MiB  <-- WIN
+  minimax-m2-1:batch32_140             1.0009x [0.9812, 1.0747]  (   6.79ms ->    6.66ms) HWM:142.3->142.2MiB
+  minimax-m2-1:ragged512_140           1.0397x [0.9757, 1.0471]  (  13.86ms ->   13.44ms) HWM:225.7->225.6MiB
+  minimax-m2-1:ragged1_64k             1.1088x [1.0643, 1.1433]  (  11.62ms ->   10.58ms) HWM:225.7->225.6MiB  <-- WIN
+  minimax-m2-1:ragged1_1m              1.0170x [0.9863, 1.1018]  (  26.42ms ->   26.09ms) HWM:229.2->229.2MiB
+  minimax-m2-1:ragged1_1m_markup       1.0191x [0.9973, 1.0292]  (  26.67ms ->   26.07ms) HWM:232.1->231.9MiB
+  minimax-m2-1:ragged1_1m_added        1.0470x [0.9427, 1.2003]  (  15.09ms ->   14.12ms) HWM:325.7->325.8MiB
+  glm-4-7:scalar_140                   1.0210x [1.0043, 1.0513]  (   7.10ms ->    6.87ms) HWM:160.5->160.4MiB
+  glm-4-7:scalar_64k                   1.0098x [0.9976, 1.0526]  (  30.71ms ->   30.32ms) HWM:160.5->160.4MiB
+  glm-4-7:batch32_140                  0.9826x [0.9651, 1.0163]  (   7.05ms ->    7.17ms) HWM:160.5->160.4MiB
+  glm-4-7:ragged512_140                1.0506x [0.9962, 1.0821]  (  11.44ms ->   11.01ms) HWM:239.7->239.6MiB
+  glm-4-7:ragged1_64k                  1.0108x [0.9791, 1.0310]  (  10.19ms ->   10.14ms) HWM:239.8->239.8MiB
+  glm-4-7:ragged1_1m                   1.0098x [0.9523, 1.0277]  (  22.83ms ->   23.21ms) HWM:243.6->243.8MiB
+  glm-4-7:ragged1_1m_markup            1.0756x [0.9022, 1.1392]  (  22.90ms ->   21.29ms) HWM:246.7->246.3MiB
+  glm-4-7:ragged1_1m_added             0.8694x [0.7513, 1.0388]  (  11.81ms ->   14.66ms) HWM:470.9->470.6MiB
+  gemma-3:scalar_140                   0.9089x [0.8972, 0.9344]  (  33.06ms ->   36.26ms) HWM:174.7->174.7MiB  <-- REGRESSION!
+  gemma-3:scalar_64k                   1.0808x [1.0299, 1.0968]  (  87.18ms ->   81.60ms) HWM:215.8->215.6MiB  <-- WIN
+  gemma-3:batch32_140                  0.9873x [0.9543, 1.1306]  (  23.53ms ->   23.60ms) HWM:257.5->257.3MiB
+  gemma-3:ragged512_140                0.9838x [0.9470, 1.0209]  (  32.60ms ->   33.05ms) HWM:259.6->259.3MiB
+  gemma-3:ragged1_64k                  1.0684x [1.0370, 1.1078]  (  62.84ms ->   59.50ms) HWM:260.4->260.2MiB  <-- WIN
+  gemma-3:ragged1_1m                   1.1216x [1.1090, 1.1328]  ( 124.06ms ->  110.61ms) HWM:283.7->283.8MiB  <-- WIN
+  gemma-3:cold_novel                   1.0395x [0.9809, 1.0911]  (  31.78ms ->   30.71ms) HWM:352.0->351.1MiB
+  t5-base:scalar_140                   0.9940x [0.9467, 1.0085]  (  15.15ms ->   15.11ms) HWM:117.2->117.2MiB
+  t5-base:scalar_64k                   1.0024x [0.9957, 1.1032]  (  41.38ms ->   40.37ms) HWM:117.2->117.2MiB
+  t5-base:batch32_140                  1.0048x [0.8759, 1.0058]  (  36.96ms ->   37.04ms) HWM:117.2->117.2MiB
+  t5-base:ragged512_140                0.9977x [0.9860, 1.0084]  (  30.45ms ->   30.54ms) HWM:117.2->117.2MiB
+  t5-base:ragged1_64k                  1.0055x [0.9419, 1.0470]  (  40.80ms ->   41.01ms) HWM:117.2->117.2MiB
+  t5-base:ragged1_1m                   0.9917x [0.9561, 1.0068]  (  74.43ms ->   75.39ms) HWM:117.4->117.3MiB
+=== ENCODE_FAST AGGREGATE: 1.0189x [95% CI: 1.0072, 1.0232] ===

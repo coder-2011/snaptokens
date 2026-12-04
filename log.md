@@ -4840,3 +4840,42 @@ committing and pushing all changes and landing them on the default branch.
 GitHub identifies that branch as main. This authorizes publishing the requested
 implementation and its evidence; it does not change the measured verdict,
 general champion, portability status, or package-release authorization.
+
+## PR backlog and three optimization waves — 2026-12-04
+
+This retrospective records what landed and what did **not**. It is not a
+retroactive experiment preregistration. [Evidence and reproduction index](autoresearch/results/st-20261204/README.md);
+[PR heads, merge commits and dispositions](autoresearch/results/st-20261204/pr-inventory.json).
+The September frozen evaluator, history and sealed-holdout budget are unchanged.
+
+### Waves 1–2: retained on `main`, one Intel host
+
+**Parent / outcome:** `0d6744be` → `f6b1afcd` → `86dcfea1`. Seventeen PRs
+landed, including one field rename (#40) and an evaluator fix (#53, construction
+scored separately). Do not count either as a tokenizer performance win.
+
+| Cost and invariant | Decision and adverse cases |
+|---|---|
+| Large BPE inputs and hash collisions | #45 indexes by high hash bits. #54 supersedes #44: partition **at validated boundaries**, not arbitrary bytes; check added-token overlaps around cuts. Fixes incorrect parallel results on affected GLM/GPT-OSS inputs. |
+| Decode work repeated for each token and each stream step | #55 replaces #43 and #46–51 with a lazily compiled byte arena, retaining decoder-stage/token-boundary fixes. #60 narrows the common copy to one pass; #61 reuses compiled state for streaming. Initialization is lazy: an encode-only user need not build the decoder. Never substitute unchecked bytes at the JSON trust boundary. |
+| Small merges and cache memory | #56 replaces #42's per-model rank→result array (0.19–1.96 MiB) with transient scratch; stack paths still respect `ignore_merges`. #58 changes cache alignment/first touch, capacity reservation and clone reuse; no claim of universally cheaper first use. |
+| Construction and API overhead | #57 removes duplicate BPE work and JSON clones; a T5 serde change regressed JSON load about 6% and was dropped. #59 supersedes #36 (sequence pairs, preserving single-input path; Python parallel decode). #63 validates the UTF-8 arena and parallelizes `.st` verification without initializing a persistent pool on load. |
+| Normalization, scanning and Gemma BPE | #62 scans normalization-safe islands and optimizes literal replacement. #64 emits scanner masks directly (indirect callbacks had lost 8–12% on DeepSeek). #65 fuses eligible SentencePiece BPE and validates partitions. Eager CharFold and a neutral packed-range tweak were not retained. |
+| Batch/output construction | #66 writes ragged output directly and caps the parallel cutoff on many-core hosts. A 2 KiB caller-participating alternative lost about 3× on 32×140 B and raised HWM 47 MiB. #67 reduces Python decode allocations and retains row order. These do not establish serving latency gains. |
+
+**Measured result:** see [merged matrices](autoresearch/results/st-20261204/merged/README.md)
+for comparison units, hardware, accessible originals and limits. Combined Intel
+encode, decode and load are **separate** objectives. No later draft is included in
+this comparison. The 14-model corpus checks established agreement on those
+inputs only: two later Unicode findings contradict any blanket parity claim.
+
+### Wave 3: specialist experiments and guardrails
+
+**Parent:** `86dcfea1`. Acceptance requires correct results, a measured target
+benefit, benign controls, and acceptable memory/load behavior. Isolated kernel
+timing, allocator counts and cross-compilation are not substitutes. See the
+[Wave 3 cards](autoresearch/results/st-20261204/wave3.md),
+[candidate data](autoresearch/results/st-20261204/candidates/README.md) and
+[correctness evidence](autoresearch/results/st-20261204/correctness/README.md).
+The earlier merges stand; no Wave 3 performance candidate was promoted by this
+audit. Do not count retries or independent reviews as independent replications.

@@ -1,0 +1,39 @@
+{
+  "baseline": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+  "baseline_evaluator_sha256_at_archive": "7198d61edd2c0851d8438b893970a1d8b09af860039845117397436201c01054",
+  "enwik8_sha256_at_archive": "2b49720ec4d78c3c9fabaee6e4179a5e997302b3a70029f30f2d582218c024a8",
+  "pr72_head": "631ca40b7131f7564a08f48bd01184d6cad547c5",
+  "pr74_head": "dcf1b6d101fd5db054a3c84c5c2dc96bb15eeb18",
+  "combined_local_commit": "fb9ee0fa63b622087540056b880d001577dad88e",
+  "combined_parents": [
+    "f4fd928f1d00ece4627cc7dae73add6e558488a8",
+    "dcf1b6d101fd5db054a3c84c5c2dc96bb15eeb18"
+  ],
+  "combined_full_tree": "5679daf92a343f9250db61e0fb9c72112d7f4a24",
+  "combined_src_tree": "09083b0fec0203ed089a4e34971a704386026bfe",
+  "combined_python_tree": "182cee83d3ba16bf9de0eee65fa75ee78a91f480",
+  "final_heads_local_integration": "6ce7a2a16f94227471bbfbd2dc76d09ce4b5a672",
+  "original_campaign_sha256": "a74e820d31fb71e3fa6f1f82fbd20ad793f35ad7f5c08442cb0f174ac97d7065",
+  "tested_extension_sha256": "eb42299d4b5dd7bbec1babbfced6fd63cad03bbf6ed3aacd290d7dd90242183c",
+  "baseline_probe_extension_sha256": "f174857dc3adb135c0403d64e93ffc4bfe1452e31f1a7480e032e3cef7049ca4",
+  "full_args": [
+    "--rounds",
+    "12",
+    "--generated",
+    "24"
+  ],
+  "smoke_args": [
+    "--rounds",
+    "2",
+    "--generated",
+    "2",
+    "--models",
+    "gpt-2",
+    "glm-4-7"
+  ],
+  "env": {
+    "TOKENIZERS_PARALLELISM": "false",
+    "RAYON_NUM_THREADS": "2"
+  },
+  "baseline_clean_wheel_sha256_at_archive": "a37f0de0ac353f3d90f9ad787fb9e0ac11ab3af3a749d6cdc712bdcacd7c1bbf"
+}

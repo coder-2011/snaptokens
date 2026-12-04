@@ -1,0 +1,48 @@
+
+=== GPT-OSS | gigatoken: PARITY OK ===
+  fastokens segment_cache_stats before: None
+  1x4KiB (warm cache, novel)   | st:   98.5us | gt:   66.5us | ft:   66.9us | hf1:  109.4us | vs best:  0.67x
+  1x64KiB (warm cache, novel)  | st: 1343.9us | gt:  988.5us | ft:  478.2us | hf1: 1449.5us | vs best:  0.36x
+  1x1MiB (warm cache, novel)   | st: 7466.8us | gt:14340.2us | ft: 9993.5us | hf1:20723.7us | vs best:  1.34x
+  batch 32x140B                | st:   27.6us | gt:  216.0us | ft:   43.4us | hf1:   57.3us | vs best:  1.57x
+  flat  32x512tok              | st:  307.7us | gt:  655.5us | ft:  156.7us | hf1:  330.6us | vs best:  0.51x
+  flat  512x140B               | st:  356.5us | gt:  690.3us | ft:  355.0us | hf1:  798.4us | vs best:  1.00x
+  decode 64x8                  | st:   14.3us | gt:   42.4us | ft:   93.7us | hf1:   37.7us | vs best:  2.65x
+  decode 32x1k                 | st:  438.0us | gt: 1153.2us | ft: 7523.1us | hf1: 1055.7us | vs best:  2.41x
+  fastokens segment_cache_stats after: None
+
+=== QWEN-3 | gigatoken: PARITY OK ===
+  fastokens segment_cache_stats before: None
+  1x4KiB (warm cache, novel)   | st:  114.0us | gt:   58.3us | ft:   81.4us | hf1:   93.6us | vs best:  0.51x
+  1x64KiB (warm cache, novel)  | st: 1316.2us | gt:  942.2us | ft:  638.8us | hf1: 1391.6us | vs best:  0.49x
+  1x1MiB (warm cache, novel)   | st: 6867.9us | gt:12644.8us | ft:10787.0us | hf1:30526.9us | vs best:  1.57x
+  batch 32x140B                | st:   31.5us | gt:  209.6us | ft:   43.9us | hf1:   48.2us | vs best:  1.40x
+  flat  32x512tok              | st:  222.3us | gt:  594.0us | ft:  154.7us | hf1:  356.5us | vs best:  0.70x
+  flat  512x140B               | st:  307.0us | gt:  737.6us | ft:  372.5us | hf1:  767.7us | vs best:  1.21x
+  decode 64x8                  | st:   21.8us | gt:   53.0us | ft:   95.9us | hf1:   41.7us | vs best:  1.91x
+  decode 32x1k                 | st:  432.0us | gt: 1178.9us | ft: 7485.2us | hf1: 1081.2us | vs best:  2.50x
+  fastokens segment_cache_stats after: None
+
+=== DEEPSEEK-V3-2 | gigatoken: PARITY OK ===
+  fastokens segment_cache_stats before: None
+  1x4KiB (warm cache, novel)   | st:   93.6us | gt:   62.0us | ft:   75.1us | hf1:   92.6us | vs best:  0.66x
+  1x64KiB (warm cache, novel)  | st: 1099.2us | gt:  936.3us | ft:  551.1us | hf1: 1372.7us | vs best:  0.50x
+  1x1MiB (warm cache, novel)   | st: 5945.7us | gt:13908.2us | ft: 9783.2us | hf1:19457.9us | vs best:  1.65x
+  batch 32x140B                | st:   29.0us | gt:  197.2us | ft:   42.4us | hf1:   56.4us | vs best:  1.46x
+  flat  32x512tok              | st:  204.5us | gt:  675.3us | ft:  152.5us | hf1:  331.4us | vs best:  0.75x
+  flat  512x140B               | st:  330.2us | gt:  808.6us | ft:  386.8us | hf1:  920.8us | vs best:  1.17x
+  decode 64x8                  | st:   21.5us | gt:   48.6us | ft:   99.9us | hf1:   47.9us | vs best:  2.23x
+  decode 32x1k                 | st:  429.6us | gt: 1323.0us | ft: 8802.6us | hf1: 1275.8us | vs best:  2.97x
+  fastokens segment_cache_stats after: None
+
+=== GEMMA-3 | gigatoken: PARITY OK ===
+  fastokens segment_cache_stats before: None
+  1x4KiB (warm cache, novel)   | st:  193.5us | gt:  177.1us | ft:  222.8us | hf1:  607.5us | vs best:  0.92x
+  1x64KiB (warm cache, novel)  | st: 2440.8us | gt: 2673.6us | ft: 2153.6us | hf1: 4013.2us | vs best:  0.88x
+  1x1MiB (warm cache, novel)   | st:13309.6us | gt:40194.0us | ft:23827.8us | hf1:60520.8us | vs best:  1.79x
+  batch 32x140B                | st:   83.2us | gt: 4479.3us | ft:  151.0us | hf1:   84.5us | vs best:  1.02x
+  flat  32x512tok              | st:  350.3us | gt: 9032.7us | ft:  969.0us | hf1: 1163.2us | vs best:  2.77x
+  flat  512x140B               | st:  431.9us | gt: 9544.6us | ft: 1745.8us | hf1: 1583.4us | vs best:  3.67x
+  decode 64x8                  | st:   14.6us | gt:   52.9us | ft:  117.7us | hf1:  138.7us | vs best:  3.63x
+  decode 32x1k                 | st:  454.7us | gt: 1762.8us | ft: 9380.0us | hf1:11524.8us | vs best:  3.88x
+  fastokens segment_cache_stats after: None

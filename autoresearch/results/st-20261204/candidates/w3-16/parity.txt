@@ -1,0 +1,15 @@
+gpt-2.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+deepseek-r1.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+deepseek-v3-2.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+gemma-3.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+glm-4-7.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+gpt-2.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+gpt-oss.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+llama-3.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+minimax-m2-1.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+mistral-nemo.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+nemotron-3.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+phi-4-mini.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+qwen-2-5.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+qwen-3.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0
+t5-base.json 71 rows × 2 special modes; scalar and ragged, HF mismatches=0

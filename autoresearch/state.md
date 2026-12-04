@@ -1,10 +1,27 @@
 # Snaptokens AutoResearch state
 
-Updated: 2026-09-19
+Updated: 2026-12-04
 
 This file is the compact mutable context for the next optimization campaign. Stable rules live in [`../AGENTS.md`](../AGENTS.md); complete retained and rejected evidence lives in [`../log.md`](../log.md).
 
 ## Status
+
+### December PR campaign: implementation baseline, not a general champion
+
+`main` at the audit is `86dcfea1cf1746e33ed61a4914881dd7a70f3851`
+(merged Waves 1–2). Start a follow-up from a verified current SHA, not from a
+Wave 3 worktree. The [December evidence index](results/st-20261204/README.md)
+separates one-host encode/decode/load measurements, correctness and pending
+gates. The [retention ledger](../log.md#pr-backlog-and-three-optimization-waves--2026-12-04)
+lists superseded PRs and rejected mechanisms. The historical September general
+champion, development manifest, CPU calibrations and holdout policy below are
+**not** recalibrated or promoted by this separate campaign.
+
+Priority: resolve the two independent scanner correctness fixes and recheck the
+actual integration SHA; keep timing of a different head separate. Then resolve
+benchmark-harness CI and native cross-CPU performance/resource checks. Do not
+restart dense grids, persistent caller caches or one-byte queue bypasses on the
+strength of kernel timings alone. No package publication is part of this work.
 
 ### Requested UncheckedVec implementation (2026-09-29)
 

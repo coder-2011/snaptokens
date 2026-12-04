@@ -1,0 +1,14 @@
+{
+  "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+  "multilingual_candidate": "ef77b11cfffbb34e7ba63cbc20af053dec03bd1e",
+  "hash_candidate": "3995289c6e4585e6a9731577c9d6f1f37ad8e0e2",
+  "host": "Intel x86-64, shared 4-vCPU Linux host",
+  "seeds": null,
+  "ci": null,
+  "status": "mechanism evidence only; neither promoted",
+  "sha256": {
+    "cache-simulation.txt": "d0b96ec5b34c8a6e894f31c6c5d5e0578b3b87c891d2d3abfa3a2e1173c8e3ae",
+    "../candidates/w3-15/hash_base.tsv": "669463be4009935bc4987476b0954d8f65e6763c7218f34c42fee09961b28ebe",
+    "../candidates/w3-15/hash_new.tsv": "ea8e9fc617909c7e0cdd5327fbf10e072a377239e7ed1c20a82e3f99979ccdf8"
+  }
+}

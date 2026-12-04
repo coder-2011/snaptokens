@@ -1,0 +1,18 @@
+[
+  {
+    "revision": "baseline",
+    "errors": [
+      "error[E0425]: cannot find type `iree_allocator_command_t` in this scope",
+      "error[E0560]: struct `iree_allocator_t` has no field named `ctl`",
+      "error[E0560]: struct `iree_allocator_t` has no field named `self_`"
+    ]
+  },
+  {
+    "revision": "pr72",
+    "errors": [
+      "error[E0425]: cannot find type `iree_allocator_command_t` in this scope",
+      "error[E0560]: struct `iree_allocator_t` has no field named `ctl`",
+      "error[E0560]: struct `iree_allocator_t` has no field named `self_`"
+    ]
+  }
+]

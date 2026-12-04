@@ -1,0 +1,66 @@
+verify deepseek-r1 ... OK
+verify deepseek-v3-2 ... OK
+verify gemma-3 ... OK
+verify glm-4-7 ... OK
+verify gpt-2 ... OK
+verify gpt-oss ... OK
+verify llama-3 ... OK
+verify minimax-m2-1 ... OK
+verify mistral-nemo ... OK
+verify nemotron-3 ... OK
+verify phi-4-mini ... OK
+verify qwen-2-5 ... OK
+verify qwen-3 ... OK
+verify t5-base ... OK
+>>> Suite: decode (pairs=4, rounds=3)
+  gpt-2:dec_128_skip                   0.9957x [0.9292, 1.0430]  (   1.47ms ->    1.50ms) HWM:122.2->122.2MiB
+  gpt-2:dec_4k_skip                    0.9932x [0.9536, 1.9110]  (   1.71ms ->    1.71ms) HWM:122.3->122.2MiB
+  gpt-2:dec_4k_noskip                  1.0252x [0.8262, 1.1117]  (   1.78ms ->    1.77ms) HWM:122.3->122.2MiB
+  gpt-2:dec_64k_skip                   1.0809x [1.0158, 1.3316]  (   3.23ms ->    2.94ms) HWM:213.1->213.0MiB  <-- WIN
+  gpt-2:dec_batch8_128                 0.9904x [0.9337, 1.1686]  (   1.76ms ->    1.68ms) HWM:213.1->213.0MiB
+  gpt-2:dec_batch32_1k                 0.9310x [0.8765, 1.2269]  (   2.25ms ->    2.31ms) HWM:213.5->213.3MiB
+  gpt-2:dec_stream1                    1.7436x [1.5721, 1.8756]  (   1.57ms ->    0.90ms) HWM:213.5->213.3MiB  <-- WIN
+  gpt-2:dec_stream8                    2.3627x [2.3301, 2.3747]  (   0.46ms ->    0.20ms) HWM:213.5->213.3MiB  <-- WIN
+  gpt-2:dec_added_heavy                1.0530x [1.0014, 1.1209]  (   2.31ms ->    2.19ms) HWM:234.0->233.7MiB
+  gpt-2:dec_giant                      0.9795x [0.8212, 1.0631]  (  11.12ms ->   11.09ms) HWM:245.8->245.5MiB
+  qwen-3:dec_128_skip                  0.9654x [0.4258, 1.0846]  (   1.69ms ->    1.66ms) HWM:137.8->137.8MiB
+  qwen-3:dec_4k_skip                   0.9871x [0.1964, 1.0876]  (   2.03ms ->    2.01ms) HWM:137.8->137.9MiB
+  qwen-3:dec_4k_noskip                 1.0019x [0.0956, 1.1671]  (   2.04ms ->    1.96ms) HWM:137.8->137.9MiB
+  qwen-3:dec_64k_skip                  1.0087x [0.7264, 1.1732]  (   3.76ms ->    3.68ms) HWM:227.2->227.4MiB
+  qwen-3:dec_batch8_128                1.0159x [0.9628, 1.0941]  (   2.02ms ->    1.96ms) HWM:227.2->227.4MiB
+  qwen-3:dec_batch32_1k                1.0187x [0.9540, 1.2647]  (   2.53ms ->    2.42ms) HWM:227.5->227.7MiB
+  qwen-3:dec_stream1                   1.5786x [1.5179, 1.6551]  (   1.48ms ->    0.93ms) HWM:227.5->227.7MiB  <-- WIN
+  qwen-3:dec_stream8                   2.2152x [1.9560, 2.4374]  (   0.47ms ->    0.21ms) HWM:227.5->227.7MiB  <-- WIN
+  qwen-3:dec_added_heavy               1.0066x [0.7103, 1.1300]  (   2.49ms ->    2.38ms) HWM:348.5->348.4MiB
+  qwen-3:dec_giant                     0.9697x [0.7094, 1.0631]  (  13.91ms ->   14.08ms) HWM:348.5->348.4MiB
+  gpt-oss:dec_128_skip                 0.9390x [0.9135, 1.0206]  (   1.73ms ->    1.81ms) HWM:173.7->173.7MiB
+  gpt-oss:dec_4k_skip                  0.9168x [0.8410, 0.9957]  (   2.17ms ->    2.38ms) HWM:173.7->173.7MiB
+  gpt-oss:dec_4k_noskip                0.9564x [0.8715, 1.1218]  (   2.24ms ->    2.33ms) HWM:173.7->173.7MiB
+  gpt-oss:dec_64k_skip                 1.0423x [0.8358, 1.1163]  (   4.47ms ->    4.29ms) HWM:248.2->248.3MiB
+  gpt-oss:dec_batch8_128               0.9375x [0.8444, 1.2452]  (   1.93ms ->    2.05ms) HWM:248.2->248.3MiB
+  gpt-oss:dec_batch32_1k               0.9947x [0.9896, 1.0173]  (   2.54ms ->    2.56ms) HWM:248.6->248.6MiB
+  gpt-oss:dec_stream1                  1.6622x [1.6326, 1.6915]  (   1.51ms ->    0.91ms) HWM:248.6->248.6MiB  <-- WIN
+  gpt-oss:dec_stream8                  2.2895x [2.2102, 2.4973]  (   0.47ms ->    0.20ms) HWM:248.6->248.6MiB  <-- WIN
+  gpt-oss:dec_added_heavy              0.9600x [0.8699, 1.0451]  (   2.66ms ->    2.81ms) HWM:565.6->565.8MiB
+  gpt-oss:dec_giant                    1.0094x [0.9602, 1.1252]  (  16.24ms ->   16.45ms) HWM:565.6->565.8MiB
+  gemma-3:dec_128_skip                 1.0789x [0.5241, 1.1381]  (   1.93ms ->    1.81ms) HWM:174.8->174.7MiB
+  gemma-3:dec_4k_skip                  1.0726x [0.5405, 1.6577]  (   2.70ms ->    2.56ms) HWM:199.4->199.4MiB
+  gemma-3:dec_4k_noskip                1.0421x [0.5743, 1.7918]  (   2.65ms ->    2.65ms) HWM:199.7->199.7MiB
+  gemma-3:dec_64k_skip                 1.1260x [0.5789, 1.1857]  (   5.33ms ->    4.89ms) HWM:210.3->210.3MiB
+  gemma-3:dec_batch8_128               1.0679x [0.9831, 1.7834]  (   2.27ms ->    2.17ms) HWM:210.3->210.3MiB
+  gemma-3:dec_batch32_1k               1.0137x [0.6130, 1.1072]  (   3.01ms ->    3.04ms) HWM:210.4->210.4MiB
+  gemma-3:dec_stream1                  1.2599x [0.5591, 1.6836]  (   1.99ms ->    1.61ms) HWM:210.4->210.4MiB
+  gemma-3:dec_stream8                  1.0410x [0.5600, 1.2277]  (   0.51ms ->    0.49ms) HWM:210.4->210.4MiB
+  gemma-3:dec_added_heavy              0.9968x [0.6299, 1.0276]  (   2.26ms ->    2.38ms) HWM:591.8->591.7MiB
+  gemma-3:dec_giant                    0.9863x [0.6155, 1.0375]  (  17.41ms ->   17.92ms) HWM:592.0->592.0MiB
+  t5-base:dec_128_skip                 0.9961x [0.9932, 1.0987]  (   1.34ms ->    1.35ms) HWM:117.1->117.2MiB
+  t5-base:dec_4k_skip                  0.9851x [0.9768, 1.0129]  (   1.60ms ->    1.62ms) HWM:117.1->117.2MiB
+  t5-base:dec_4k_noskip                1.0290x [1.0017, 1.0737]  (   1.63ms ->    1.58ms) HWM:117.1->117.2MiB
+  t5-base:dec_64k_skip                 0.9753x [0.9569, 1.0052]  (   2.61ms ->    2.66ms) HWM:117.1->117.2MiB
+  t5-base:dec_batch8_128               0.9879x [0.9477, 1.0075]  (   1.50ms ->    1.51ms) HWM:117.1->117.2MiB
+  t5-base:dec_batch32_1k               0.9598x [0.8892, 1.0335]  (   2.00ms ->    2.08ms) HWM:117.1->117.2MiB
+  t5-base:dec_stream1                  1.0058x [0.9794, 1.0285]  (   1.93ms ->    1.92ms) HWM:117.1->117.2MiB
+  t5-base:dec_stream8                  1.0070x [0.9484, 1.0119]  (   0.50ms ->    0.50ms) HWM:117.1->117.2MiB
+  t5-base:dec_added_heavy              0.9756x [0.9538, 1.0073]  (   1.91ms ->    1.94ms) HWM:143.0->143.1MiB
+  t5-base:dec_giant                    0.9939x [0.9585, 1.0117]  (   9.36ms ->    9.40ms) HWM:164.0->161.4MiB
+=== DECODE AGGREGATE: 1.0902x [95% CI: 1.0120, 1.0973] ===

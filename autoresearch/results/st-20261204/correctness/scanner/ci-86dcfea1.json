@@ -1,0 +1,54 @@
+{
+  "commit": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+  "checks": [
+    {
+      "name": "Publish snaptokens to crates.io",
+      "status": "completed",
+      "conclusion": "skipped",
+      "html_url": "https://github.com/coder-2011/snaptokens/actions/runs/47377109441/job/145196276316",
+      "completed_at": "2026-12-04T16:34:28Z"
+    },
+    {
+      "name": "Publish snaptokens to PyPI",
+      "status": "completed",
+      "conclusion": "skipped",
+      "html_url": "https://github.com/coder-2011/snaptokens/actions/runs/47377109441/job/145196276235",
+      "completed_at": "2026-12-04T16:34:28Z"
+    },
+    {
+      "name": "python (3.12, 5.16.1)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/coder-2011/snaptokens/actions/runs/47377109408/job/145195033632",
+      "completed_at": "2026-12-04T16:33:57Z"
+    },
+    {
+      "name": "python (3.10, 4.57.6)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/coder-2011/snaptokens/actions/runs/47377109408/job/145195033500",
+      "completed_at": "2026-12-04T16:33:46Z"
+    },
+    {
+      "name": "rust",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/coder-2011/snaptokens/actions/runs/47377109408/job/145195033446",
+      "completed_at": "2026-12-04T16:59:43Z"
+    },
+    {
+      "name": "Build and smoke-test release artifacts",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/coder-2011/snaptokens/actions/runs/47377109441/job/145195032878",
+      "completed_at": "2026-12-04T16:34:28Z"
+    },
+    {
+      "name": "benchmark-harness",
+      "status": "completed",
+      "conclusion": "failure",
+      "html_url": "https://github.com/coder-2011/snaptokens/actions/runs/47377109408/job/145195032824",
+      "completed_at": "2026-12-04T16:37:21Z"
+    }
+  ]
+}

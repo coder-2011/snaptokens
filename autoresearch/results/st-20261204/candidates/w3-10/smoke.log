@@ -1,0 +1,41 @@
+gpt-2 73 2 ABBA OK
+gpt-2 74 3 BAAB OK
+quiet attempts exhausted gpt-2 75
+gpt-2 76 2 BAAB OK
+qwen-3 73 2 ABBA OK
+qwen-3 74 3 BAAB OK
+qwen-3 75 3 ABBA OK
+qwen-3 76 2 BAAB OK
+gpt-oss 73 2 ABBA OK
+gpt-oss 74 3 BAAB OK
+gpt-oss 75 3 ABBA OK
+gpt-oss 76 2 BAAB OK
+gemma-3 73 2 ABBA OK
+gemma-3 74 3 BAAB OK
+gemma-3 75 3 ABBA OK
+gemma-3 76 2 BAAB OK
+gpt-2 novel4k 0.9548x arm ratios [0.9548, 0.9357, 0.9673] median A/A, B/B spreads 1.0369 1.0213
+gpt-2 warm4k 0.7519x arm ratios [0.7519, 0.7311, 0.766] median A/A, B/B spreads 1.076 1.0338
+gpt-2 novel140 0.9575x arm ratios [0.9199, 0.9723, 0.9575] median A/A, B/B spreads 1.0399 1.0537
+gpt-2 warm140 0.8433x arm ratios [0.8433, 0.8456, 0.8342] median A/A, B/B spreads 1.0607 1.0495
+gpt-2 novel64k 0.9458x arm ratios [0.9458, 0.9579, 0.9394] median A/A, B/B spreads 1.0185 1.0244
+gpt-2 warm64k 0.7519x arm ratios [0.7519, 0.8153, 0.7364] median A/A, B/B spreads 1.0417 1.0757
+qwen-3 novel4k 1.0058x arm ratios [0.9736, 1.0642, 0.9911, 1.0208] median A/A, B/B spreads 1.0402 1.0099
+qwen-3 warm4k 0.8219x arm ratios [0.8143, 0.8295, 0.8045, 1.0862] median A/A, B/B spreads 1.0593 1.0184
+qwen-3 novel140 1.0066x arm ratios [1.0327, 0.9811, 0.938, 1.1236] median A/A, B/B spreads 1.1302 1.0242
+qwen-3 warm140 0.8687x arm ratios [0.8823, 0.8513, 0.8553, 0.9503] median A/A, B/B spreads 1.0386 1.0076
+qwen-3 novel64k 0.9870x arm ratios [0.9652, 0.9758, 1.029, 0.9983] median A/A, B/B spreads 1.0464 1.023
+qwen-3 warm64k 0.8062x arm ratios [0.7901, 0.7931, 0.844, 0.8196] median A/A, B/B spreads 1.0147 1.0069
+gpt-oss novel4k 0.9828x arm ratios [1.0032, 1.0144, 0.9488, 0.9627] median A/A, B/B spreads 1.0547 1.0293
+gpt-oss warm4k 0.7974x arm ratios [0.8021, 0.8064, 0.7926, 0.787] median A/A, B/B spreads 1.028 1.0236
+gpt-oss novel140 0.9620x arm ratios [1.0145, 0.9674, 0.8738, 0.9565] median A/A, B/B spreads 1.0577 1.0236
+gpt-oss warm140 0.8572x arm ratios [0.8878, 0.8694, 0.8452, 0.8255] median A/A, B/B spreads 1.02 1.0262
+gpt-oss novel64k 0.9450x arm ratios [0.9421, 0.9678, 0.9382, 0.9479] median A/A, B/B spreads 1.0285 1.0224
+gpt-oss warm64k 0.7847x arm ratios [0.7833, 0.7862, 0.8144, 0.7825] median A/A, B/B spreads 1.024 1.0309
+gemma-3 novel4k 1.0050x arm ratios [1.0205, 0.9109, 1.0117, 0.9983] median A/A, B/B spreads 1.0273 1.0271
+gemma-3 warm4k 0.9765x arm ratios [1.017, 0.9901, 0.9632, 0.9462] median A/A, B/B spreads 1.049 1.0849
+gemma-3 novel140 0.9896x arm ratios [0.9532, 0.9959, 0.9996, 0.9834] median A/A, B/B spreads 1.0429 1.0455
+gemma-3 warm140 0.9492x arm ratios [1.0062, 0.9766, 0.9183, 0.9226] median A/A, B/B spreads 1.0636 1.1222
+gemma-3 novel64k 0.9875x arm ratios [0.9757, 0.9877, 1.0116, 0.9873] median A/A, B/B spreads 1.0284 1.0339
+gemma-3 warm64k 0.9825x arm ratios [0.9707, 1.0265, 0.9689, 0.9944] median A/A, B/B spreads 1.0243 1.0186
+aggregate 0.90912

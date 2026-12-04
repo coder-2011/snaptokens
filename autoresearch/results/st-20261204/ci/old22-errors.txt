@@ -1,0 +1,37 @@
+error[E0425]: cannot find type `iree_allocator_command_t` in this scope
+  --> <iree-wrapper>/src/ffi.rs:23:18
+   |
+23 |         command: iree_allocator_command_t,
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^ not found in this scope
+   |
+note: similarly named struct `iree_allocator_t` defined here
+  --> <probe>/old22/bindings.rs:3:5897
+   |
+ 3 | ...r (C)] # [derive (Debug , Default , Copy , Clone)] pub struct iree_allocator_t { pub _address : u8 , } pub type iree_tokenizer_to...
+   |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: a struct with a similar name exists
+   |
+23 -         command: iree_allocator_command_t,
+23 +         command: iree_allocator_t,
+   |
+
+error[E0560]: struct `ffi::iree_allocator_t` has no field named `self_`
+ --> <probe>/old22/probe.rs:3:57
+  |
+3 | pub fn allocator()->iree_allocator_t { iree_allocator_t{self_:std::ptr::null_mut(),ctl:Some(iree_allocator_libc_ctl)}}
+  |                                                         ^^^^^ `ffi::iree_allocator_t` does not have this field
+  |
+  = note: available fields are: `_address`
+
+error[E0560]: struct `ffi::iree_allocator_t` has no field named `ctl`
+ --> <probe>/old22/probe.rs:3:84
+  |
+3 | pub fn allocator()->iree_allocator_t { iree_allocator_t{self_:std::ptr::null_mut(),ctl:Some(iree_allocator_libc_ctl)}}
+  |                                                                                    ^^^ `ffi::iree_allocator_t` does not have this field
+  |
+  = note: available fields are: `_address`
+
+error: aborting due to 3 previous errors
+
+Some errors have detailed explanations: E0425, E0560.
+For more information about an error, try `rustc --explain E0425`.

@@ -1,0 +1,4 @@
+test pre_tokenizers::scanner::mask_scanner::unicode_mask_classes_match_scalar ... ok
+test pre_tokenizers::scanner::tests::unicode_properties_match_hugging_face ... ok
+test pre_tokenizers::scanner::mask_scanner::deepseek_tests::deepseek_mask_matches_scalar_and_batches_ascii ... ok
+test pre_tokenizers::split::tests::fixed_scanners_match_hugging_face_on_semantic_edges ... ok

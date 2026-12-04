@@ -1,0 +1,50 @@
+========================================================================================
+  SHOWDOWN A1: ALL 5 COMPETITORS ON o200k_base / gpt-oss (exact parity checked!)
+========================================================================================
+Parity verified: snaptokens == HF 1.0rc5 == tiktoken == kitoken == rs-bpe (exact!)
+
+Workload               |   snaptok |    HF 1.0 |  tiktoken |   kitoken |    rs-bpe | vs best rival
+----------------------------------------------------------------------------------------------------
+encode 1x140B          |     2.2us |     4.0us |    16.9us |     9.9us |     5.9us |    1.81x WIN
+encode 1x4KiB          |    12.3us |    19.7us |   239.5us |   577.9us |   318.9us |    1.61x WIN
+encode 1x64KiB         |   437.3us |   660.2us |  6214.6us |  7748.8us |  4771.2us |    1.51x WIN
+encode 1x1MiB          |  2740.4us |  8708.2us | 88353.2us | 103379.6us | 84181.3us |    3.18x WIN
+batch 32x140B          |    39.7us |    47.4us |  3214.3us |   433.5us |   276.8us |    1.19x WIN
+batch 32x512tok        |   267.6us |   346.0us |  5096.4us |  6983.6us |  4707.7us |    1.29x WIN
+flat  32x512tok        |   186.6us |   305.8us |  5093.8us |  7092.2us |  4677.3us |    1.64x WIN
+batch 512x140B         |   486.8us |   707.4us | 39729.0us |  7504.3us |  5650.2us |    1.45x WIN
+flat  512x140B         |   283.2us |   717.8us | 38923.3us |  7408.0us |  5756.7us |    2.53x WIN
+decode 1x8             |     0.4us |     0.6us |     0.8us |     0.6us |     0.4us |    0.97x TIE
+decode 64x8            |    13.9us |    37.0us |  2288.6us |    23.2us |    22.5us |    1.62x WIN
+decode 32x1k           |   422.8us |  1035.6us |  3076.3us |  1209.6us |   731.9us |    1.73x WIN
+decode 1x250k (1MiB)   |  4161.8us | 10502.3us | 14350.5us | 12081.9us |  6775.7us |    1.63x WIN
+
+========================================================================================
+  SHOWDOWN A2: MULTI-MODEL VS HF 1.0.0-rc.5 (Qwen-3, DeepSeek-V3.2, Gemma-3, T5-base)
+========================================================================================
+Model : Workload               |   snaptok |    HF 1.0 | snaptok/HF1
+----------------------------------------------------------------------
+qwen-3: encode 1x4KiB          |    17.6us |    17.0us |    0.96x TIE
+qwen-3: encode 1x1MiB          |  6731.4us | 42448.8us |    6.31x WIN
+qwen-3: batch 32x512tok        |   554.1us |   519.8us |    0.94x LOSE
+qwen-3: flat  32x512tok        |   326.5us |   456.2us |    1.40x WIN
+qwen-3: decode 64x8            |    14.2us |    60.6us |    4.27x WIN
+qwen-3: decode 32x1k           |   713.1us |  1588.5us |    2.23x WIN
+deepseek-v3-2: encode 1x4KiB   |     8.3us |    17.2us |    2.08x WIN
+deepseek-v3-2: encode 1x1MiB   |  6836.5us |  8743.0us |    1.28x WIN
+deepseek-v3-2: batch 32x512tok |   195.8us |   407.6us |    2.08x WIN
+deepseek-v3-2: flat  32x512tok |   260.9us |   380.1us |    1.46x WIN
+deepseek-v3-2: decode 64x8     |    13.8us |    40.3us |    2.92x WIN
+deepseek-v3-2: decode 32x1k    |   488.7us |  1287.5us |    2.63x WIN
+gemma-3: encode 1x4KiB         |    18.3us |    21.9us |    1.19x WIN
+gemma-3: encode 1x1MiB         |  3471.5us | 25252.9us |    7.27x WIN
+gemma-3: batch 32x512tok       |   288.7us |  1019.6us |    3.53x WIN
+gemma-3: flat  32x512tok       |   283.2us |   880.6us |    3.11x WIN
+gemma-3: decode 64x8           |    14.3us |   149.8us |   10.50x WIN
+gemma-3: decode 32x1k          |   423.5us |  8824.4us |   20.84x WIN
+t5-base: encode 1x4KiB         |   149.1us |   245.2us |    1.64x WIN
+t5-base: encode 1x1MiB         | 18561.0us | 71479.2us |    3.85x WIN
+t5-base: batch 32x512tok       |  1380.4us |  3285.3us |    2.38x WIN
+t5-base: flat  32x512tok       |  1893.1us |  3366.0us |    1.78x WIN
+t5-base: decode 64x8           |    15.3us |   100.5us |    6.58x WIN
+t5-base: decode 32x1k          |   582.2us |  9510.3us |   16.33x WIN

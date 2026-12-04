@@ -1,0 +1,462 @@
+{
+  "date": "2026-12-04",
+  "platform": "Linux x86_64, Intel Xeon @ 2.80GHz, 4 vCPU, native CPU release, fat LTO, one codegen unit",
+  "campaign_start": "0d6744beae31eb745b605604ac5af48fe00fc4d5",
+  "cumulative": {
+    "baseline_commit": "8a6246fd8e26e70f48126d2ecba7142e199e719d",
+    "baseline_tree": "b5c693e6df5127dc9e0a44cb15166ab919a1f9ad",
+    "candidate_commit": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+    "candidate_tree": "7c516ed0b37e742a2bca48882b75e6e6c7864f83",
+    "parent_binary_sha256": "989926bf01651a075036cd42f4f5c1acf50228c2b29e721e05a0836d29db44de",
+    "candidate_binary_sha256": "7198d61edd2c0851d8438b893970a1d8b09af860039845117397436201c01054",
+    "hf_rust_version": "0.22.2",
+    "counterbalanced_pairs": 4,
+    "nominal_rounds": 3,
+    "excluded_pairs": 0,
+    "allowlist_declared_before_cumulative_run": true,
+    "allowlisted_mismatch_count": null,
+    "allowlist_reason": "Pre-existing added-token boundary correctness bugs; #54. No equality requirement across arms on these two workloads.",
+    "allowlist_effect": "All 54 encode cells retained in headline and interval; no timing dropped. Excluding both leaves 52. The original shared-pair bootstrap interval cannot be reconstructed without pair samples.",
+    "encode_sensitivity_geomean_from_52_rounded_cells": 1.627568
+  },
+  "inputs": [
+    {
+      "name": "deepseek-r1.json",
+      "bytes": 7847602,
+      "sha256": "ecb6f9fc369894346f0511f4074ca75cee5cd5f3b06d02f1ba35fcd39f8e121d",
+      "repository": "deepseek-ai/DeepSeek-R1",
+      "revision": "56d4cbbb4d29f4355bab4b9a39ccb717a14ad5ad"
+    },
+    {
+      "name": "deepseek-v3-2.json",
+      "bytes": 7847502,
+      "sha256": "cd050be35cae877f8f0aa847f45aa87e23835a56ca32b29b28545597852784e5",
+      "repository": "deepseek-ai/DeepSeek-V3.2",
+      "revision": "a7e62ac04ecb2c0a54d736dc46601c5606cf10a6"
+    },
+    {
+      "name": "gemma-3.json",
+      "bytes": 33384568,
+      "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795",
+      "repository": "unsloth/gemma-3-1b-it",
+      "revision": "5b11413a10db4e486ef16a20101fd028f8f2499c"
+    },
+    {
+      "name": "glm-4-7.json",
+      "bytes": 19970699,
+      "sha256": "9340665016419c825c4bdabbcc9acc43b7ca2c68ce142724afa829abb1be5efd",
+      "repository": "zai-org/GLM-4.7",
+      "revision": "602d01efcdd332c5238ca4bcede555defbe83eb7"
+    },
+    {
+      "name": "gpt-2.json",
+      "bytes": 1355256,
+      "sha256": "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6",
+      "repository": "openai-community/gpt2",
+      "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e"
+    },
+    {
+      "name": "gpt-oss.json",
+      "bytes": 27868174,
+      "sha256": "0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3",
+      "repository": "openai/gpt-oss-20b",
+      "revision": "6cee5e81ee83917806bbde320786a8fb61efebee"
+    },
+    {
+      "name": "llama-3.json",
+      "bytes": 9085698,
+      "sha256": "e134af98b985517b4f068e3755ae90d4e9cd2d45d328325dc503f1c6b2d06cc7",
+      "repository": "NousResearch/Meta-Llama-3-8B",
+      "revision": "315b20096dc791d381d514deb5f8bd9c8d6d3061"
+    },
+    {
+      "name": "minimax-m2-1.json",
+      "bytes": 9730160,
+      "sha256": "757622126525aeeb131756849d93298070ff3f0319c455ec8c5bb0f6b1cebbe8",
+      "repository": "MiniMaxAI/MiniMax-M2.1",
+      "revision": "cd97f59135f37b2a6bf09356e485d5e4aeb7dc9c"
+    },
+    {
+      "name": "mistral-nemo.json",
+      "bytes": 9264445,
+      "sha256": "e11c71726323d33da7b8d6f6f269f1988931c0a52b7122bcdd8c05042974e0db",
+      "repository": "mistralai/Mistral-Nemo-Instruct-2407",
+      "revision": "04d8a90549d23fc6bd7f642064003592df51e9b3"
+    },
+    {
+      "name": "nemotron-3.json",
+      "bytes": 17077485,
+      "sha256": "c6021eb6847e682f89aa52d5eb6e8c7d902a23acfc8137e25211cf84828f1592",
+      "repository": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+      "revision": "cbd3fa9f933d55ef16a84236559f4ee2a0526848"
+    },
+    {
+      "name": "phi-4-mini.json",
+      "bytes": 15524095,
+      "sha256": "382cc235b56c725945e149cc25f191da667c836655efd0857b004320e90e91ea",
+      "repository": "microsoft/Phi-4-mini-instruct",
+      "revision": "cfbefacb99257ffa30c83adab238a50856ac3083"
+    },
+    {
+      "name": "qwen-2-5.json",
+      "bytes": 7031645,
+      "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+      "repository": "Qwen/Qwen2.5-7B-Instruct",
+      "revision": "a09a35458c702b33eeacc393d103063234e8bc28"
+    },
+    {
+      "name": "qwen-3.json",
+      "bytes": 11422654,
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "repository": "Qwen/Qwen3-0.6B",
+      "revision": "c1899de289a04d12100db370d81485cdf75e47ca"
+    },
+    {
+      "name": "t5-base.json",
+      "bytes": 1389353,
+      "sha256": "d2acde0d8d71dd30a711834b07781b9c89feaac33fd332f60507699282740066",
+      "repository": "google-t5/t5-base",
+      "revision": "main",
+      "revision_note": "Downloaded from mutable main; content identified by SHA-256, not pre-pinned to a commit."
+    },
+    {
+      "name": "enwik8.txt",
+      "bytes": 100000000,
+      "sha256": "2b49720ec4d78c3c9fabaee6e4179a5e997302b3a70029f30f2d582218c024a8",
+      "url": "https://mattmahoney.net/dc/enwik8.zip"
+    }
+  ],
+  "runs": [
+    {
+      "file": "stages/01-base-8a6246fd.txt",
+      "baseline_binary_tag": "eval-base-8a6246fd",
+      "candidate_binary_tag": "eval-base-8a6246fd",
+      "pr": null,
+      "timed_cells": 109,
+      "requested_suites": [
+        "encode_fast",
+        "decode",
+        "load"
+      ],
+      "aggregates_printed": 3,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/02-pr45-v3.txt",
+      "baseline_binary_tag": "eval-base-8a6246fd-v3",
+      "candidate_binary_tag": "eval-pr45-v3",
+      "pr": 45,
+      "timed_cells": 41,
+      "requested_suites": [
+        "encode_fast",
+        "decode",
+        "load"
+      ],
+      "aggregates_printed": 0,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/03-pr45-v3.txt",
+      "baseline_binary_tag": "eval-base-8a6246fd-v3",
+      "candidate_binary_tag": "eval-pr45-v3",
+      "pr": 45,
+      "timed_cells": 124,
+      "requested_suites": [
+        "encode_fast",
+        "decode",
+        "load"
+      ],
+      "aggregates_printed": 3,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/04-opt03-partition.txt",
+      "baseline_binary_tag": "eval-main-e237108f",
+      "candidate_binary_tag": "eval-opt03-partition",
+      "pr": 54,
+      "timed_cells": 16,
+      "requested_suites": [
+        "encode_fast",
+        "load"
+      ],
+      "aggregates_printed": 0,
+      "allowlisted_cells": [],
+      "stop_reason": "Parent/candidate hash mismatch on gpt-oss:ragged1_1m_added, pair 0; not a completed suite."
+    },
+    {
+      "file": "stages/05-opt03-partition-v2.txt",
+      "baseline_binary_tag": "eval-main-e237108f",
+      "candidate_binary_tag": "eval-opt03-partition-v2",
+      "pr": 54,
+      "timed_cells": 62,
+      "requested_suites": [
+        "encode_fast",
+        "load"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": [
+        "gpt-oss:ragged1_1m_added",
+        "glm-4-7:ragged1_1m_added"
+      ]
+    },
+    {
+      "file": "stages/06-opt03-partition-v3.txt",
+      "baseline_binary_tag": "eval-main-e237108f",
+      "candidate_binary_tag": "eval-opt03-partition-v3",
+      "pr": 54,
+      "timed_cells": 54,
+      "requested_suites": [
+        "encode_fast"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": [
+        "gpt-oss:ragged1_1m_added",
+        "glm-4-7:ragged1_1m_added"
+      ]
+    },
+    {
+      "file": "stages/07-opt01-decode.txt",
+      "baseline_binary_tag": "eval-main-d135f341",
+      "candidate_binary_tag": "eval-opt01-decode",
+      "pr": 55,
+      "timed_cells": 124,
+      "requested_suites": [
+        "decode",
+        "encode_fast",
+        "load"
+      ],
+      "aggregates_printed": 3,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/08-opt05-scanner.txt",
+      "baseline_binary_tag": "eval-opt01-decode",
+      "candidate_binary_tag": "eval-opt05-scanner",
+      "pr": null,
+      "timed_cells": 78,
+      "requested_suites": [
+        "encode"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/09-opt02-stream.txt",
+      "baseline_binary_tag": "eval-opt01-decode",
+      "candidate_binary_tag": "eval-opt02-stream",
+      "pr": null,
+      "timed_cells": 50,
+      "requested_suites": [
+        "decode"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/10-opt06-merge.txt",
+      "baseline_binary_tag": "eval-opt01-decode",
+      "candidate_binary_tag": "eval-opt06-merge",
+      "pr": 56,
+      "timed_cells": 74,
+      "requested_suites": [
+        "encode_fast",
+        "load"
+      ],
+      "aggregates_printed": 2,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/11-opt08-load.txt",
+      "baseline_binary_tag": "eval-opt06-merge",
+      "candidate_binary_tag": "eval-opt08-load",
+      "pr": 57,
+      "timed_cells": 74,
+      "requested_suites": [
+        "load",
+        "encode_fast"
+      ],
+      "aggregates_printed": 2,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/12-opt08-load-v2.txt",
+      "baseline_binary_tag": "eval-opt06-merge",
+      "candidate_binary_tag": "eval-opt08-load-v2",
+      "pr": 57,
+      "timed_cells": 20,
+      "requested_suites": [
+        "load"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/13-opt04-batch.txt",
+      "baseline_binary_tag": "eval-opt08-load-v2",
+      "candidate_binary_tag": "eval-opt04-batch",
+      "pr": null,
+      "timed_cells": 54,
+      "requested_suites": [
+        "encode_fast"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/14-opt10-longbpe.txt",
+      "baseline_binary_tag": "eval-opt08-load-v2",
+      "candidate_binary_tag": "eval-opt10-longbpe",
+      "pr": null,
+      "timed_cells": 54,
+      "requested_suites": [
+        "encode_fast"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/15-opt07-cache.txt",
+      "baseline_binary_tag": "eval-opt08-load-v2",
+      "candidate_binary_tag": "eval-opt07-cache",
+      "pr": 58,
+      "timed_cells": 54,
+      "requested_suites": [
+        "encode_fast"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/16-w2-01-decode.txt",
+      "baseline_binary_tag": "eval-main-f6b1afcd",
+      "candidate_binary_tag": "eval-w2-01-decode",
+      "pr": 60,
+      "timed_cells": 50,
+      "requested_suites": [
+        "decode"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/17-w2-01-decode-v2.txt",
+      "baseline_binary_tag": "eval-main-f6b1afcd",
+      "candidate_binary_tag": "eval-w2-01-decode-v2",
+      "pr": 60,
+      "timed_cells": 50,
+      "requested_suites": [
+        "decode"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/18-w2-02-stream.txt",
+      "baseline_binary_tag": "eval-w2-01-decode-v2",
+      "candidate_binary_tag": "eval-w2-02-stream",
+      "pr": 61,
+      "timed_cells": 50,
+      "requested_suites": [
+        "decode"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/19-w2-03-norm.txt",
+      "baseline_binary_tag": "eval-w2-02-stream",
+      "candidate_binary_tag": "eval-w2-03-norm",
+      "pr": 62,
+      "timed_cells": 54,
+      "requested_suites": [
+        "encode_fast"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/20-w2-03-norm-v2.txt",
+      "baseline_binary_tag": "eval-w2-02-stream",
+      "candidate_binary_tag": "eval-w2-03-norm-v2",
+      "pr": 62,
+      "timed_cells": 54,
+      "requested_suites": [
+        "encode_fast"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/21-w2-07-stload.txt",
+      "baseline_binary_tag": "eval-w2-03-norm-v2",
+      "candidate_binary_tag": "eval-w2-07-stload",
+      "pr": 63,
+      "timed_cells": 20,
+      "requested_suites": [
+        "load"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/22-w2-05-packds.txt",
+      "baseline_binary_tag": "eval-w2-07-stload",
+      "candidate_binary_tag": "eval-w2-05-packds",
+      "pr": 64,
+      "timed_cells": 78,
+      "requested_suites": [
+        "encode"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/23-w2-04-gemma.txt",
+      "baseline_binary_tag": "eval-main-ed3bca9f",
+      "candidate_binary_tag": "eval-w2-04-gemma",
+      "pr": 65,
+      "timed_cells": 54,
+      "requested_suites": [
+        "encode_fast"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "stages/24-w2-06-ragged.txt",
+      "baseline_binary_tag": "eval-w2-04-gemma",
+      "candidate_binary_tag": "eval-w2-06-ragged",
+      "pr": 66,
+      "timed_cells": 54,
+      "requested_suites": [
+        "encode_fast"
+      ],
+      "aggregates_printed": 1,
+      "allowlisted_cells": []
+    },
+    {
+      "file": "cumulative.txt",
+      "baseline_binary_tag": "eval-base-8a6246fd-v3",
+      "candidate_binary_tag": "eval-final-86dcfea1",
+      "pr": null,
+      "timed_cells": 124,
+      "requested_suites": [
+        "encode_fast",
+        "decode",
+        "load"
+      ],
+      "aggregates_printed": 3,
+      "allowlisted_cells": [
+        "gpt-oss:ragged1_1m_added",
+        "glm-4-7:ragged1_1m_added"
+      ]
+    }
+  ],
+  "compiler": "ELF .comment in both cumulative binaries: rustc 1.100.1 (20ddd0171 2026-11-25), LLD 23.1.5",
+  "original_harness_sha256": {
+    "ab.py": "b53ce6aafe7f8dbbba749e4f3288dec50475cec86a0ea0db2d4775b4d1196afa",
+    "Cargo.toml": "9398df565b0fa29ee98f621fab802089ebf0772fb9d8bb2857957cf5e51378a6",
+    "Cargo.lock": "5b68aa3ec5a0a3796b65193a74d67c6763a14ba68debd4accfa21fbe1388cd9d",
+    "src/main.rs": "d497f415d91a563c2f87c6247925b70f2e75ea49da889f1fb825d78b08710b3d"
+  }
+}
