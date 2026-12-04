@@ -13,6 +13,8 @@ use crate::{json_structs::AddedTokenConfig, normalizers::Normalizer, unchecked_v
 struct AddedTokenMatcher {
     daac: DoubleArrayAhoCorasick<u32>,
     start_bytes: Vec<u8>,
+    // Bit `first << 8 | second` is set when some token can start with those two bytes.
+    start_pairs: Box<[u64; 1024]>,
     shared_prefix: Option<[u8; 2]>,
     max_token_len: usize,
 }
@@ -24,12 +26,21 @@ impl AddedTokenMatcher {
         }
 
         let mut start_set = [false; 256];
+        let mut start_pairs = Box::new([0u64; 1024]);
         let mut shared_prefix = None;
         let mut max_token_len = 0;
         for (index, (content, _)) in patterns.iter().enumerate() {
             let bytes = content.as_bytes();
             if let Some(&byte) = bytes.first() {
                 start_set[byte as usize] = true;
+                let seconds = match bytes.get(1) {
+                    Some(&second) => second..=second,
+                    None => 0..=u8::MAX,
+                };
+                for second in seconds {
+                    let pair = usize::from(byte) << 8 | usize::from(second);
+                    start_pairs[pair / 64] |= 1 << (pair % 64);
+                }
             }
             let prefix = bytes.get(..2).map(|bytes| [bytes[0], bytes[1]]);
             if index == 0 {
@@ -52,9 +63,18 @@ impl AddedTokenMatcher {
         Ok(Some(Self {
             daac,
             start_bytes,
+            start_pairs,
             shared_prefix,
             max_token_len,
         }))
+    }
+
+    #[inline]
+    fn may_start_at(&self, bytes: &[u8], pos: usize) -> bool {
+        bytes.get(pos + 1).is_none_or(|&second| {
+            let pair = usize::from(bytes[pos]) << 8 | usize::from(second);
+            self.start_pairs[pair / 64] & (1 << (pair % 64)) != 0
+        })
     }
 
     #[inline]
@@ -268,10 +288,152 @@ impl AddedTokens {
         self.non_normalized
             .as_ref()
             .is_some_and(|matcher| matcher.has_candidate(input))
+            || self.has_candidate_normalized(input)
+    }
+
+    pub(crate) fn has_candidate_normalized(&self, input: &str) -> bool {
+        self.normalized
+            .as_ref()
+            .is_some_and(|matcher| matcher.has_candidate(input))
+    }
+
+    pub(crate) fn has_match_non_normalized(&self, input: &str) -> bool {
+        self.has_match_with(input, self.non_normalized.as_ref())
+    }
+
+    pub(crate) fn has_match_normalized(&self, input: &str) -> bool {
+        self.has_match_with(input, self.normalized.as_ref())
+    }
+
+    // Checks whether splitting `input` at a forced `L | W` cut preserves added-token
+    // matching, `single_word` boundaries, `lstrip`, and `rstrip` identically to scanning
+    // the whole input. Only inspects `[cut - max_token_len ..= cut]`.
+    pub(crate) fn is_safe_forced_cut(
+        &self,
+        input: &str,
+        cut: usize,
+        check_non_normalized: bool,
+        check_normalized: bool,
+    ) -> bool {
+        debug_assert!(cut > 0 && cut < input.len());
+        debug_assert!(input.as_bytes()[cut - 1].is_ascii_alphabetic());
+        debug_assert!(matches!(
+            input.as_bytes()[cut],
+            b' ' | b'\t' | b'\n' | b'\r'
+        ));
+        let non_norm_ok = !check_non_normalized
             || self
-                .normalized
+                .non_normalized
                 .as_ref()
-                .is_some_and(|matcher| matcher.has_candidate(input))
+                .is_none_or(|matcher| self.matcher_allows_forced_cut(input, cut, matcher));
+        non_norm_ok
+            && (!check_normalized
+                || self
+                    .normalized
+                    .as_ref()
+                    .is_none_or(|matcher| self.matcher_allows_forced_cut(input, cut, matcher)))
+    }
+
+    fn matcher_allows_forced_cut(
+        &self,
+        input: &str,
+        cut: usize,
+        matcher: &AddedTokenMatcher,
+    ) -> bool {
+        let bytes = input.as_bytes();
+        let win_start = cut.saturating_sub(matcher.max_token_len);
+        for pos in win_start..=cut {
+            if !input.is_char_boundary(pos) || !matcher.may_start_at(bytes, pos) {
+                continue;
+            }
+            let window_end = input.ceil_char_boundary(pos.saturating_add(matcher.max_token_len));
+            let Some(m) = matcher
+                .daac
+                .leftmost_find_iter(&input[pos..window_end])
+                .next()
+            else {
+                continue;
+            };
+            if m.start() != 0 {
+                continue;
+            }
+            let match_end = pos + m.end();
+            let flags = unsafe { *self.flags.get_unchecked(m.value() as usize) };
+            if pos < cut {
+                if match_end > cut || (match_end == cut && flags.contains(AddedTokenFlags::RSTRIP))
+                {
+                    return false;
+                }
+            } else if flags.contains(AddedTokenFlags::SINGLE_WORD) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn has_match_with(&self, input: &str, matcher: Option<&AddedTokenMatcher>) -> bool {
+        let Some(matcher) = matcher else {
+            return false;
+        };
+        if !matcher.has_candidate(input) {
+            return false;
+        }
+        match matcher.start_bytes.len() {
+            1 => self.has_match_prefilter(
+                input,
+                matcher,
+                memchr::memchr_iter(matcher.start_bytes[0], input.as_bytes()),
+            ),
+            2 => self.has_match_prefilter(
+                input,
+                matcher,
+                memchr::memchr2_iter(
+                    matcher.start_bytes[0],
+                    matcher.start_bytes[1],
+                    input.as_bytes(),
+                ),
+            ),
+            3 => self.has_match_prefilter(
+                input,
+                matcher,
+                memchr::memchr3_iter(
+                    matcher.start_bytes[0],
+                    matcher.start_bytes[1],
+                    matcher.start_bytes[2],
+                    input.as_bytes(),
+                ),
+            ),
+            _ => matcher
+                .daac
+                .leftmost_find_iter(input)
+                .any(|m| self.is_single_word_match(input, m.value(), m.start(), m.end())),
+        }
+    }
+
+    fn has_match_prefilter(
+        &self,
+        input: &str,
+        matcher: &AddedTokenMatcher,
+        candidates: impl Iterator<Item = usize>,
+    ) -> bool {
+        let mut prev_match_end = 0;
+        for pos in candidates {
+            if pos < prev_match_end || !matcher.may_start_at(input.as_bytes(), pos) {
+                continue;
+            }
+            let window_end = input.ceil_char_boundary(pos.saturating_add(matcher.max_token_len));
+            let window = &input[pos..window_end];
+            if let Some(m) = matcher.daac.leftmost_find_iter(window).next()
+                && m.start() == 0
+            {
+                let match_end = pos + m.end();
+                prev_match_end = match_end;
+                if self.is_single_word_match(input, m.value(), pos, match_end) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn split_with<'a>(
@@ -327,7 +489,7 @@ impl AddedTokens {
         let mut prev_end = 0;
 
         for pos in candidates {
-            if pos < prev_match_end {
+            if pos < prev_match_end || !matcher.may_start_at(input.as_bytes(), pos) {
                 continue;
             }
             let window_end = input.ceil_char_boundary(pos + matcher.max_token_len);
@@ -692,6 +854,133 @@ mod tests {
             at.split("<bos>   x"),
             vec![Segment::Token(1), Segment::Text("x")]
         );
+    }
+
+    #[test]
+    fn prefiltered_split_matches_full_scan_on_markup() {
+        let prefilter_configs = vec![
+            make_config(1, "]~b]"),
+            make_config(2, "[e~["),
+            make_config(3, "<think>"),
+            make_config(4, "]"),
+        ];
+        let prefiltered = AddedTokens::from_configs(&prefilter_configs)
+            .unwrap()
+            .unwrap();
+        let mut full_scan_configs = prefilter_configs;
+        full_scan_configs.push(make_config(5, "{unused}"));
+        let full_scan = AddedTokens::from_configs(&full_scan_configs)
+            .unwrap()
+            .unwrap();
+
+        for input in [
+            "[[a]] [e~ [e~[ <thin <think> ]~b ]~b]]",
+            "<<think>[[",
+            "[",
+            "x]",
+            "<",
+        ] {
+            assert_eq!(
+                prefiltered.split(input),
+                full_scan.split(input),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn has_match_matches_split_in_both_paths() {
+        let mut sw = make_config(1, "tok");
+        sw.single_word = true;
+        let mut norm = make_config(2, "<norm>");
+        norm.normalized = true;
+        let prefilter_configs = vec![sw, norm, make_config(3, "<think>")];
+        let prefiltered = AddedTokens::from_configs(&prefilter_configs)
+            .unwrap()
+            .unwrap();
+        let mut full_scan_configs = prefilter_configs;
+        full_scan_configs.push(make_config(4, "[unused]"));
+        full_scan_configs.push(make_config(5, "{unused}"));
+        let full_scan = AddedTokens::from_configs(&full_scan_configs)
+            .unwrap()
+            .unwrap();
+
+        for input in [
+            "",
+            "<p><span>[[no match]]</span></p>",
+            "atoka tokb",
+            "atoka tok ",
+            "<thin <think>",
+            "<norm>",
+            "atoka <norm>",
+        ] {
+            for at in [&prefiltered, &full_scan] {
+                let expect_non_norm = at
+                    .split_non_normalized(input)
+                    .iter()
+                    .any(|s| matches!(s, Segment::Token(_)));
+                let expect_norm = at
+                    .split_normalized(input)
+                    .iter()
+                    .any(|s| matches!(s, Segment::Token(_)));
+                assert_eq!(
+                    at.has_match_non_normalized(input),
+                    expect_non_norm,
+                    "non_norm {input:?}"
+                );
+                assert_eq!(
+                    at.has_match_normalized(input),
+                    expect_norm,
+                    "norm {input:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn is_safe_forced_cut_blocks_unsafe_boundaries_and_allows_safe_cuts() {
+        let mut rstrip_tok = make_config(1, "endr");
+        rstrip_tok.rstrip = true;
+        let mut lstrip_tok = make_config(2, "<ls>");
+        lstrip_tok.lstrip = true;
+        let mut sw_space = make_config(3, " sw");
+        sw_space.single_word = true;
+        let configs = vec![
+            rstrip_tok,
+            lstrip_tok,
+            sw_space,
+            make_config(4, "endplain"),
+            make_config(5, "span cut"),
+            make_config(6, "語a "),
+            make_config(7, "abcdefgh"),
+            make_config(8, "efgh "),
+            make_config(9, " ok"),
+        ];
+        let at = AddedTokens::from_configs(&configs).unwrap().unwrap();
+
+        // Spanning cut (ASCII and multibyte UTF-8): unsafe
+        assert!(!at.is_safe_forced_cut("xx span cut yy", 7, true, true));
+        assert!(!at.is_safe_forced_cut("日本語a next", "日本語a".len(), true, true));
+        // Adversarial overlapping match where "abcdefgh" could shadow "efgh " in a naive window: unsafe
+        assert!(!at.is_safe_forced_cut("abcdefgh next", 8, true, true));
+        // Ending at cut with rstrip=true: unsafe; with rstrip=false: safe
+        assert!(!at.is_safe_forced_cut("xx endr next", 7, true, true));
+        assert!(at.is_safe_forced_cut("xx endplain next", 11, true, true));
+        // Starting at cut with single_word=true: unsafe; with single_word=false: safe
+        assert!(!at.is_safe_forced_cut("word sw next", 4, true, true));
+        assert!(at.is_safe_forced_cut("word ok next", 4, true, true));
+        // lstrip after cut cannot cross non-whitespace ASCII letter: safe
+        assert!(at.is_safe_forced_cut("word   <ls> next", 4, true, true));
+        // Safe cut preserves split concatenation identically
+        for (input, cut) in [
+            ("xx endplain next", 11),
+            ("word ok next", 4),
+            ("word   <ls> next", 4),
+        ] {
+            let mut combined = at.split(&input[..cut]);
+            combined.extend(at.split(&input[cut..]));
+            assert_eq!(combined, at.split(input), "{input:?} at {cut}");
+        }
     }
 
     #[test]
