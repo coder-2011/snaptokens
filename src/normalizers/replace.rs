@@ -52,6 +52,14 @@ impl Replace {
         })
     }
 
+    /// Returns the needle and replacement when this is a literal replacement.
+    pub(crate) fn literal_parts(&self) -> Option<(&str, &str)> {
+        match &self.pattern {
+            Pattern::Literal(needle) => Some((needle, &self.content)),
+            Pattern::Regex(_) => None,
+        }
+    }
+
     /// Applies the replacement, borrowing input when no match occurs.
     pub fn normalize<'a>(&self, input: &'a str) -> Cow<'a, str> {
         match &self.pattern {
@@ -64,6 +72,9 @@ impl Replace {
 fn replace_literal<'a>(input: &'a str, needle: &str, replacement: &str) -> Cow<'a, str> {
     if needle.is_empty() {
         return Cow::Owned(input.replace(needle, replacement));
+    }
+    if input.len() < needle.len() {
+        return Cow::Borrowed(input);
     }
 
     let mut matches = input.match_indices(needle);
@@ -134,7 +145,7 @@ mod tests {
 
     #[test]
     fn literal_matches_preserve_unicode_empty_and_overlap_semantics() {
-        for input in ["", "ababa", "aaaa", "aé中é", "🚀🚀", "\0a\0"] {
+        for input in ["", "a", "é", "ababa", "aaaa", "aé中é", "🚀🚀", "\0a\0"] {
             for needle in ["", "a", "aba", "aa", "é", "🚀", "\0", "missing"] {
                 for replacement in ["", "$1", "中中"] {
                     let result = replace_literal(input, needle, replacement);

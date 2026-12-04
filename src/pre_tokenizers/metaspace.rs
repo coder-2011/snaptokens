@@ -180,6 +180,14 @@ impl Metaspace {
         self.append_split_ranges(&buffer[base..], base, splits);
     }
 
+    /// Returns the marker and whether decoding drops it from the first token entirely.
+    pub(crate) fn decode_marker(&self) -> (char, bool) {
+        (
+            self.replacement,
+            self.prepend_scheme != MetaspacePrependScheme::Never,
+        )
+    }
+
     /// Decodes markers after model token strings have been assembled.
     pub fn decode_chain(&self, tokens: Vec<String>) -> Vec<String> {
         tokens
@@ -209,6 +217,73 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn id_decode_matches_hugging_face_marker_boundaries() {
+        for marker in [' ', '~', 'é', '▁', '🦀'] {
+            let vocabulary = [
+                String::new(),
+                "a".into(),
+                marker.to_string(),
+                format!("x{marker}y"),
+                format!("{marker}{marker}"),
+            ];
+            let bpe_vocab: serde_json::Map<String, serde_json::Value> = vocabulary
+                .iter()
+                .enumerate()
+                .map(|(id, token)| (token.clone(), json!(id)))
+                .collect();
+            let unigram_vocab: Vec<_> = vocabulary
+                .iter()
+                .enumerate()
+                .map(|(id, token)| (token, -(id as f64)))
+                .collect();
+            for scheme in ["always", "never"] {
+                for model in [
+                    json!({"type": "BPE", "vocab": bpe_vocab, "merges": []}),
+                    json!({"type": "Unigram", "vocab": unigram_vocab,
+                        "unk_id": 1, "byte_fallback": false}),
+                ] {
+                    let config = json!({
+                        "version": "1.0", "model": model,
+                        "added_tokens": [
+                            {"id": 5, "content": format!("{marker}special"), "special": true,
+                                "single_word": false, "lstrip": false, "rstrip": false,
+                                "normalized": false},
+                            {"id": 6, "content": format!("{marker}added"), "special": false,
+                                "single_word": false, "lstrip": false, "rstrip": false,
+                                "normalized": false}
+                        ],
+                        "decoder": {"type": "Metaspace", "replacement": marker.to_string(),
+                            "prepend_scheme": scheme, "split": true}
+                    });
+                    let tokenizer = crate::Tokenizer::from_json(config.clone()).unwrap();
+                    let reference =
+                        tokenizers::Tokenizer::from_bytes(serde_json::to_vec(&config).unwrap())
+                            .unwrap();
+                    for ids in [
+                        vec![],
+                        vec![u32::MAX],
+                        vec![0, 0],
+                        vec![5, 5],
+                        vec![u32::MAX, 2],
+                        vec![0, 2],
+                        vec![5, 2, 4],
+                        vec![2, 0, 2],
+                        vec![u32::MAX, 5, 0, 3, 6, 7, 4],
+                    ] {
+                        for skip in [false, true] {
+                            assert_eq!(
+                                tokenizer.decode(&ids, skip).unwrap(),
+                                reference.decode(&ids, skip).unwrap(),
+                                "marker={marker:?}, scheme={scheme}, ids={ids:?}, skip={skip}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn word_piece_walker_matches_fused_split_pieces() {

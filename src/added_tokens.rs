@@ -101,10 +101,13 @@ impl AddedTokenFlags {
     const LSTRIP: u8 = 2;
     const RSTRIP: u8 = 4;
     const SPECIAL: u8 = 8;
+    // Marks configured entries, whose behavioral flags may all be unset.
+    const ADDED: u8 = 16;
 
     fn from_config(config: &AddedTokenConfig) -> Self {
         Self(
-            u8::from(config.single_word)
+            Self::ADDED
+                | u8::from(config.single_word)
                 | (u8::from(config.lstrip) << 1)
                 | (u8::from(config.rstrip) << 2)
                 | (u8::from(config.special) << 3),
@@ -125,6 +128,24 @@ pub struct AddedTokens {
     flags: UncheckedVec<AddedTokenFlags>,
     id_to_content: HashMap<u32, Arc<str>>,
     content_to_id: HashMap<Arc<str>, u32>,
+    // Smallest configured ID: ordinary vocabulary IDs below it are rejected without loads.
+    min_id: u32,
+    // Contents indexed by `id - min_id` when the configured IDs span a small range.
+    dense_contents: Option<Box<[Option<Arc<str>>]>>,
+}
+
+/// Largest configured-ID span stored as a dense content table.
+const DENSE_CONTENT_SPAN: u32 = 4096;
+
+/// Result of resolving an ID against the added-token table while decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddedLookup<'a> {
+    /// The ID is a special added token omitted by `skip_special_tokens`.
+    Skip,
+    /// The ID is an added token with this text.
+    Token(&'a str),
+    /// The ID is not an added token; the model vocabulary decides.
+    Absent,
 }
 
 /// One item emitted while splitting text around added tokens.
@@ -162,6 +183,7 @@ impl AddedTokens {
         }
 
         let max_id = configs.iter().map(|c| c.id).max().unwrap_or(0);
+        let min_id = configs.iter().map(|c| c.id).min().unwrap_or(0);
         const MAX_REASONABLE_ID: u32 = 16 * 1024 * 1024;
         if max_id > MAX_REASONABLE_ID {
             return Err(format!(
@@ -187,6 +209,11 @@ impl AddedTokens {
             }
         }
 
+        let dense_contents = (max_id - min_id < DENSE_CONTENT_SPAN).then(|| {
+            (min_id..=max_id)
+                .map(|id| id_to_content.get(&id).cloned())
+                .collect()
+        });
         let mut added_tokens = Self {
             non_normalized: AddedTokenMatcher::new(non_normalized_patterns)?,
             normalized: None,
@@ -194,6 +221,8 @@ impl AddedTokens {
             flags: flags.into(),
             id_to_content,
             content_to_id,
+            min_id,
+            dense_contents,
         };
         added_tokens.set_normalizer(normalizer)?;
         Ok(Some(added_tokens))
@@ -217,7 +246,39 @@ impl AddedTokens {
 
     /// Returns the configured text for an added-token ID.
     pub fn id_to_token(&self, id: u32) -> Option<&str> {
-        self.id_to_content.get(&id).map(|content| &**content)
+        match self.decode_lookup(id, false) {
+            AddedLookup::Token(content) => Some(content),
+            AddedLookup::Skip | AddedLookup::Absent => None,
+        }
+    }
+
+    /// Resolves an ID for decoding with one flag load, skipping special tokens on request.
+    #[inline]
+    pub fn decode_lookup(&self, id: u32, skip_special: bool) -> AddedLookup<'_> {
+        if id < self.min_id {
+            return AddedLookup::Absent;
+        }
+        let Some(&flags) = self.flags.get(id as usize) else {
+            return AddedLookup::Absent;
+        };
+        if !flags.contains(AddedTokenFlags::ADDED) {
+            return AddedLookup::Absent;
+        }
+        if skip_special && flags.contains(AddedTokenFlags::SPECIAL) {
+            return AddedLookup::Skip;
+        }
+        let content = match &self.dense_contents {
+            Some(dense) => dense
+                .get((id - self.min_id) as usize)
+                .and_then(Option::as_ref),
+            None => self.id_to_content.get(&id),
+        };
+        content.map_or(AddedLookup::Absent, |content| AddedLookup::Token(content))
+    }
+
+    /// One past the largest configured added-token ID.
+    pub(crate) fn id_end(&self) -> usize {
+        self.flags.len()
     }
 
     /// Returns the ID of an added token with exactly this text.
@@ -734,6 +795,60 @@ mod tests {
             })
             .collect();
         assert_eq!(entries, expected);
+    }
+
+    #[test]
+    fn decode_lookup_matches_flags_and_contents_for_dense_and_sparse_ids() {
+        let mut previous = make_config(17, "old");
+        previous.special = true;
+        let mut special = make_config(20, "<s>");
+        special.special = true;
+        for sparse_id in [21, 65_535] {
+            let configs = [
+                make_config(16, "first"),
+                previous.clone(),
+                make_config(17, "plain"),
+                special.clone(),
+                make_config(sparse_id, "last"),
+            ];
+            let added = AddedTokens::from_configs(&configs).unwrap().unwrap();
+            assert_eq!(added.dense_contents.is_some(), sparse_id == 21);
+            let expected = |id: u32| match id {
+                16 => Some(("first", false)),
+                17 => Some(("plain", false)),
+                20 => Some(("<s>", true)),
+                id if id == sparse_id => Some(("last", false)),
+                _ => None,
+            };
+            for id in [
+                0,
+                1,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20,
+                21,
+                22,
+                65_534,
+                65_535,
+                65_536,
+                u32::MAX,
+            ] {
+                assert_eq!(added.id_to_token(id), expected(id).map(|(text, _)| text));
+                assert_eq!(added.is_special(id), expected(id).is_some_and(|(_, s)| s));
+                for skip in [false, true] {
+                    let lookup = match expected(id) {
+                        None => AddedLookup::Absent,
+                        Some((_, true)) if skip => AddedLookup::Skip,
+                        Some((text, _)) => AddedLookup::Token(text),
+                    };
+                    assert_eq!(added.decode_lookup(id, skip), lookup, "id={id} skip={skip}");
+                }
+            }
+            assert_eq!(added.split(" old "), [Text(" "), Token(17), Text(" ")]);
+        }
     }
 
     #[test]

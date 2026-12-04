@@ -23,19 +23,66 @@ impl ReplaceDecoder {
     pub fn decode_chain(&self, tokens: Vec<String>) -> Vec<String> {
         tokens
             .into_iter()
-            .map(|token| match self.inner.normalize(&token) {
+            .map(|token| match self.decode_token(&token) {
                 Cow::Borrowed(_) => token,
                 Cow::Owned(replaced) => replaced,
             })
             .collect()
+    }
+
+    /// Applies the replacement to one token; Hugging Face leaves empty tokens untouched.
+    pub(crate) fn decode_token<'a>(&self, token: &'a str) -> Cow<'a, str> {
+        if token.is_empty() {
+            Cow::Borrowed(token)
+        } else {
+            self.inner.normalize(token)
+        }
+    }
+
+    /// Returns the needle and replacement when this is a literal replacement.
+    pub(crate) fn literal_parts(&self) -> Option<(&str, &str)> {
+        self.inner.literal_parts()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use tokenizers::Decoder as _;
 
     use super::*;
+
+    #[test]
+    fn empty_tokens_match_hugging_face() {
+        for pattern in [
+            json!({"String": ""}),
+            json!({"Regex": ""}),
+            json!({"Regex": "^"}),
+            json!({"Regex": "$"}),
+            json!({"Regex": "a*"}),
+        ] {
+            let config = json!({"type": "Replace", "pattern": pattern, "content": "-"});
+            let reference: tokenizers::decoders::DecoderWrapper =
+                serde_json::from_value(config.clone()).unwrap();
+            let decoder =
+                crate::decoders::Decoder::from_config(serde_json::from_value(config).unwrap())
+                    .unwrap();
+            for tokens in [
+                vec![],
+                vec![""],
+                vec!["", ""],
+                vec!["ab"],
+                vec!["é", "", "a"],
+            ] {
+                let tokens: Vec<String> = tokens.into_iter().map(str::to_owned).collect();
+                assert_eq!(
+                    decoder.decode_chain(tokens.clone()).unwrap(),
+                    reference.decode_chain(tokens.clone()).unwrap(),
+                    "{pattern} {tokens:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn literal_replace_decoder() {
