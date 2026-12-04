@@ -107,7 +107,7 @@ impl BigramBridgeTable {
     }
 }
 
-fn build_bigram_bridge_table(id_to_token: &[String], byte_fallback: bool) -> BigramBridgeTable {
+fn build_bigram_bridge_table(id_to_token: &[&str], byte_fallback: bool) -> BigramBridgeTable {
     let mut table = BigramBridgeTable {
         bridgeable: Box::new([0; 1024]),
     };
@@ -208,8 +208,8 @@ struct PackedVocabulary {
 }
 
 impl PackedVocabulary {
-    /// Copy owned construction strings into the packed snapshot layout.
-    fn from_strings(tokens: &[String]) -> Result<Self> {
+    /// Copy the vocabulary into the packed snapshot layout in token ID order.
+    fn from_strings(tokens: &[&str]) -> Result<Self> {
         let mut bytes = Vec::new();
         let mut offsets = Vec::with_capacity(tokens.len() + 1);
         offsets.push(0);
@@ -223,7 +223,7 @@ impl PackedVocabulary {
     }
 
     /// Accept a `.st` arena after checking monotonic offsets and UTF-8 spans.
-    fn from_parts(bytes: Vec<u8>, offsets: Vec<u32>) -> Result<Self> {
+    fn from_parts(bytes: Vec<u8>, offsets: Vec<u32>, bmp_char_token: &mut [u32]) -> Result<Self> {
         if offsets.len() < 2 || offsets[0] != 0 {
             return Err("invalid .st vocabulary offsets".into());
         }
@@ -231,13 +231,15 @@ impl PackedVocabulary {
         if last != bytes.len() {
             return Err("invalid .st vocabulary arena length".into());
         }
-        for pair in offsets.windows(2) {
+        for (id, pair) in offsets.windows(2).enumerate() {
             let start = pair[0] as usize;
             let end = pair[1] as usize;
             if start > end || end > bytes.len() {
                 return Err("invalid .st vocabulary span".into());
             }
-            std::str::from_utf8(&bytes[start..end]).map_err(|_| "invalid .st vocabulary utf-8")?;
+            let token = std::str::from_utf8(&bytes[start..end])
+                .map_err(|_| "invalid .st vocabulary utf-8")?;
+            record_bmp_char(bmp_char_token, token, id as TokenId);
         }
         Ok(Self { bytes, offsets })
     }
@@ -1764,7 +1766,8 @@ impl TryFrom<RawBpe> for Bpe {
             },
         };
         let merge_map = parse_merges(&vocab, &merges)?;
-        Self::build(vocab, merge_map, byte_fallback, ignore_merges)
+        drop(merges);
+        Self::build(&vocab, merge_map, byte_fallback, ignore_merges)
     }
 }
 
@@ -1775,6 +1778,16 @@ enum Decomposition {
 }
 
 const DECOMPOSITION_STACK_CAPACITY: usize = 16;
+
+fn record_bmp_char(table: &mut [TokenId], token: &str, id: TokenId) {
+    // With valid UTF-8, a scalar's leading byte determines its exact length.
+    let index = match token.as_bytes() {
+        [byte] => *byte as usize,
+        [0xc2..=0xdf, _] | [0xe0..=0xef, _, _] => token.chars().next().unwrap() as usize,
+        _ => return,
+    };
+    table[index] = id;
+}
 
 fn decomposition_initial_token(ch: char, vocab: &Vocab, bmp_char_token: &[u32]) -> Option<TokenId> {
     if (ch as u32) < 0x10000 {
@@ -1954,98 +1967,61 @@ fn initial_token_byte_map(byte_to_initial_token: &[TokenId; 256], vocab_size: us
     initial_token_byte
 }
 
-/// Rebuild the 65,536-entry byte-pair table from a persisted ranked merge map.
-fn byte_pair_initial_from_ranked(
-    ranked_keys: &[u64],
-    ranked_values: &[u64],
-    initial_token_byte: &[u16],
-) -> Vec<(u32, u32)> {
-    let mut table = vec![(u32::MAX, INVALID_TOKEN); 65536];
-    for (&key, &payload) in ranked_keys.iter().zip(ranked_values) {
-        if key == EMPTY_KEY {
-            continue;
-        }
-        let left = (key >> 32) as u32;
-        let right = key as u32;
-        let left_byte = initial_token_byte[left as usize];
-        let right_byte = initial_token_byte[right as usize];
-        if left_byte != u16::MAX && right_byte != u16::MAX {
-            table[left_byte as usize * 256 + right_byte as usize] =
-                ((payload >> 32) as u32, payload as u32);
-        }
-    }
-    table
+/// Encode-time shortcuts derived from the same merge pairs for both load paths.
+struct MergeShortcuts {
+    byte_pair_initial: Vec<(u32, u32)>,
+    dense_ranked_bits: u32,
+    dense_ranked_merge: Vec<u32>,
+    dense_merge: Vec<u64>,
 }
 
-/// Rebuild dense merge shortcuts from ranked slots instead of storing megabyte tables.
-fn dense_tables_from_ranked(
-    ranked_keys: &[u64],
-    ranked_values: &[u64],
-    byte_to_initial_token: &[TokenId; 256],
-    byte_fallback: bool,
-    ranked_merges: bool,
-) -> (u32, Vec<u32>, Vec<u64>) {
-    let (dense_ranked_bits, dense_ranked_merge) = if ranked_merges
-        && !byte_fallback
-        && byte_to_initial_token
-            .iter()
-            .all(|&id| id < MAX_DENSE_RANKED_LIMIT)
-    {
-        let max_initial = byte_to_initial_token.iter().copied().max().unwrap();
-        let bits = (u32::BITS - max_initial.leading_zeros()).max(1);
-        let limit = 1 << bits;
-        let mut table = vec![u32::MAX; (limit * limit) as usize];
-        for (&key, &payload) in ranked_keys.iter().zip(ranked_values) {
-            if key == EMPTY_KEY {
-                continue;
-            }
-            let left = (key >> 32) as u32;
-            let right = key as u32;
+impl MergeShortcuts {
+    fn new(byte_ids: &[TokenId; 256], byte_fallback: bool, ranked_merges: bool) -> Self {
+        let (bits, ranked) = if ranked_merges
+            && !byte_fallback
+            && byte_ids.iter().all(|&id| id < MAX_DENSE_RANKED_LIMIT)
+        {
+            let max_initial = byte_ids.iter().copied().max().unwrap();
+            let bits = (u32::BITS - max_initial.leading_zeros()).max(1);
+            (bits, vec![u32::MAX; 1 << (2 * bits)])
+        } else {
+            (0, Vec::new())
+        };
+        let dense_merge = if ranked.is_empty()
+            && !byte_fallback
+            && byte_ids.iter().all(|&id| id < DENSE_MERGE_LIMIT)
+        {
+            vec![u64::MAX; DENSE_MERGE_SIZE]
+        } else {
+            Vec::new()
+        };
+        Self {
+            byte_pair_initial: vec![(u32::MAX, INVALID_TOKEN); 65536],
+            dense_ranked_bits: bits,
+            dense_ranked_merge: ranked,
+            dense_merge,
+        }
+    }
+
+    fn insert(&mut self, left: u32, right: u32, rank: u32, id: u32, initial_bytes: &[u16]) {
+        let left_byte = initial_bytes[left as usize];
+        let right_byte = initial_bytes[right as usize];
+        if left_byte != u16::MAX && right_byte != u16::MAX {
+            self.byte_pair_initial[left_byte as usize * 256 + right_byte as usize] = (rank, id);
+        }
+        if !self.dense_ranked_merge.is_empty() {
+            let bits = self.dense_ranked_bits;
+            let limit = 1 << bits;
             if left < limit && right < limit {
-                table[(left << bits | right) as usize] = payload as u32;
+                self.dense_ranked_merge[(left << bits | right) as usize] = id;
             }
-        }
-        (bits, table)
-    } else {
-        (0, Vec::new())
-    };
-    let dense_merge = if dense_ranked_merge.is_empty()
-        && !byte_fallback
-        && byte_to_initial_token
-            .iter()
-            .all(|&id| id < DENSE_MERGE_LIMIT)
-    {
-        let mut table = vec![u64::MAX; DENSE_MERGE_SIZE];
-        for (&key, &payload) in ranked_keys.iter().zip(ranked_values) {
-            if key == EMPTY_KEY {
-                continue;
-            }
-            let left = (key >> 32) as u32;
-            let right = key as u32;
-            if left < DENSE_MERGE_LIMIT && right < DENSE_MERGE_LIMIT {
-                table[(left << DENSE_MERGE_BITS | right) as usize] = payload;
-            }
-        }
-        table
-    } else {
-        Vec::new()
-    };
-    (dense_ranked_bits, dense_ranked_merge, dense_merge)
-}
-
-fn build_byte_pair_initial(
-    merge_map: &ParsedMergeMap,
-    initial_token_byte: &[u16],
-) -> Vec<(u32, u32)> {
-    let mut table = vec![(u32::MAX, INVALID_TOKEN); 65536];
-    for (&(left, right), &(rank, merged)) in merge_map {
-        let left_byte = initial_token_byte[left as usize];
-        let right_byte = initial_token_byte[right as usize];
-        if left_byte != u16::MAX && right_byte != u16::MAX {
-            table[left_byte as usize * 256 + right_byte as usize] = (rank, merged);
+        } else if !self.dense_merge.is_empty()
+            && left < DENSE_MERGE_LIMIT
+            && right < DENSE_MERGE_LIMIT
+        {
+            self.dense_merge[(left << DENSE_MERGE_BITS | right) as usize] = pack_pair(rank, id);
         }
     }
-    table
 }
 
 impl Bpe {
@@ -2068,11 +2044,11 @@ impl Bpe {
         }) {
             return Err("merge token id exceeds vocabulary size".into());
         }
-        Self::build(vocab.clone(), merge_map, false, false)
+        Self::build(vocab, merge_map, false, false)
     }
 
     fn build(
-        vocab: Vocab,
+        vocab: &Vocab,
         merge_map: ParsedMergeMap,
         byte_fallback: bool,
         ignore_merges: bool,
@@ -2081,23 +2057,24 @@ impl Bpe {
             return Err("cannot build Bpe with empty vocabulary".into());
         }
 
+        let mut bmp_char_token = vec![INVALID_TOKEN; 0x10000].into_boxed_slice();
         let id_to_token = {
             // IDs must be a permutation of `0..vocab.len()` before unchecked encode-time indexing.
             let mut ordered_tokens = vec![None; vocab.len()];
-            for (text, &token) in &vocab {
+            for (text, &token) in vocab {
                 let slot = ordered_tokens.get_mut(token as usize).ok_or_else(|| {
                     format!("non-contiguous tokens - token id {token} exceeds vocabulary size")
                 })?;
                 if slot.replace(text.as_str()).is_some() {
                     return Err(format!("duplicate token id {token}"));
                 }
+                record_bmp_char(&mut bmp_char_token, text, token);
             }
             ordered_tokens
                 .into_iter()
                 .enumerate()
                 .map(|(token, text)| {
                     text.ok_or_else(|| format!("non-contiguous tokens - token {token} is missing"))
-                        .map(str::to_owned)
                 })
                 .collect::<std::result::Result<Vec<_>, _>>()?
         };
@@ -2113,19 +2090,20 @@ impl Bpe {
                 byte_to_initial_token[byte_val as usize] = id;
             }
         }
-        let initial_token_byte = initial_token_byte_map(&byte_to_initial_token, vocab_size);
-        let byte_pair_initial = build_byte_pair_initial(&merge_map, &initial_token_byte);
-
         let merge_adj = MergeAdjacency::from_parsed(&merge_map, vocab_size);
-
-        let mut bmp_char_token = vec![INVALID_TOKEN; 0x10000].into_boxed_slice();
-        for (id, token) in id_to_token.iter().enumerate() {
-            let mut chars = token.chars();
-            if let (Some(ch), None) = (chars.next(), chars.next())
-                && (ch as u32) < 0x10000
-            {
-                bmp_char_token[ch as usize] = id as TokenId;
-            }
+        let rank_offset = merge_map
+            .values()
+            .find_map(|&(rank, id)| (rank == 0).then_some(id));
+        let ranked_merges = rank_offset.is_some_and(|offset| {
+            merge_map
+                .values()
+                .all(|&(rank, id)| rank.checked_add(offset) == Some(id))
+        });
+        let initial_token_byte = initial_token_byte_map(&byte_to_initial_token, vocab_size);
+        let mut shortcuts =
+            MergeShortcuts::new(&byte_to_initial_token, byte_fallback, ranked_merges);
+        for (&(left, right), &(rank, id)) in &merge_map {
+            shortcuts.insert(left, right, rank, id, &initial_token_byte);
         }
 
         let (unmerge_map, mut is_orphan) = {
@@ -2138,9 +2116,9 @@ impl Bpe {
                 let token = tid as TokenId;
                 match encoding_decomposition(
                     text,
-                    &vocab,
+                    vocab,
                     &initial_token_byte,
-                    &byte_pair_initial,
+                    &shortcuts.byte_pair_initial,
                     &merge_adj,
                     &bmp_char_token,
                 ) {
@@ -2195,51 +2173,6 @@ impl Bpe {
         let mut single_char_token = [INVALID_TOKEN; 128];
         single_char_token.copy_from_slice(&bmp_char_token[..128]);
 
-        let rank_offset = merge_map
-            .values()
-            .find_map(|&(rank, id)| (rank == 0).then_some(id));
-        let ranked_merges = rank_offset.is_some_and(|offset| {
-            merge_map
-                .values()
-                .all(|&(rank, id)| rank.checked_add(offset) == Some(id))
-        });
-        let (dense_ranked_bits, dense_ranked_merge) = if ranked_merges
-            && !byte_fallback
-            && byte_to_initial_token
-                .iter()
-                .all(|&id| id < MAX_DENSE_RANKED_LIMIT)
-        {
-            let max_initial = byte_to_initial_token.iter().copied().max().unwrap();
-            let bits = (u32::BITS - max_initial.leading_zeros()).max(1);
-            let limit = 1 << bits;
-            let mut table = vec![u32::MAX; (limit * limit) as usize];
-            for (&(left, right), &(_, id)) in &merge_map {
-                if left < limit && right < limit {
-                    let index = (left << bits | right) as usize;
-                    table[index] = id;
-                }
-            }
-            (bits, table)
-        } else {
-            (0, Vec::new())
-        };
-        let dense_merge = if dense_ranked_merge.is_empty()
-            && !byte_fallback
-            && byte_to_initial_token
-                .iter()
-                .all(|&id| id < DENSE_MERGE_LIMIT)
-        {
-            let mut table = vec![u64::MAX; DENSE_MERGE_SIZE];
-            for (&(left, right), &(rank, id)) in &merge_map {
-                if left < DENSE_MERGE_LIMIT && right < DENSE_MERGE_LIMIT {
-                    let index = (left << DENSE_MERGE_BITS | right) as usize;
-                    table[index] = (rank as u64) << 32 | id as u64;
-                }
-            }
-            table
-        } else {
-            Vec::new()
-        };
         let fused_cache_seeds = if byte_fallback {
             Vec::new()
         } else {
@@ -2289,10 +2222,10 @@ impl Bpe {
             byte_fallback_token_ids,
             single_char_token,
             ranked_merge_map,
-            byte_pair_initial: byte_pair_initial.into(),
-            dense_merge: dense_merge.into(),
-            dense_ranked_merge: dense_ranked_merge.into(),
-            dense_ranked_bits,
+            byte_pair_initial: shortcuts.byte_pair_initial.into(),
+            dense_merge: shortcuts.dense_merge.into(),
+            dense_ranked_merge: shortcuts.dense_ranked_merge.into(),
+            dense_ranked_bits: shortcuts.dense_ranked_bits,
             ranked_merges,
             fused_cache_seeds,
             merge_adj,
@@ -3229,7 +3162,7 @@ mod tests {
 
     #[test]
     fn packed_vocabulary_byte_lookup_preserves_bounds_and_validation() {
-        let tokens = ["", "é", "Ġ", "last"].map(String::from);
+        let tokens = ["", "é", "Ġ", "last"];
         let arena = PackedVocabulary::from_strings(&tokens).unwrap();
         for (id, token) in tokens.iter().enumerate() {
             assert_eq!(arena.get_bytes(id as u32), Some(token.as_bytes()));
@@ -3248,13 +3181,14 @@ mod tests {
             (b"ab".to_vec(), vec![0, 3, 2]),
             (b"ab".to_vec(), vec![0, 2, 1, 2]),
         ] {
-            assert!(PackedVocabulary::from_parts(bytes, offsets).is_err());
+            let mut bmp = vec![INVALID_TOKEN; 0x10000];
+            assert!(PackedVocabulary::from_parts(bytes, offsets, &mut bmp).is_err());
         }
     }
 
     #[test]
     fn vocab_lookup_probes_arena_slices_without_string_keys() {
-        let tokens = ["a", "ab", "é", ""].map(String::from);
+        let tokens = ["a", "ab", "é", ""];
         let arena = PackedVocabulary::from_strings(&tokens).unwrap();
         let lookup = VocabLookup::from_arena(&arena).unwrap();
         assert_eq!(lookup.get(&arena, b"ab"), Some(1));
@@ -3282,10 +3216,8 @@ mod tests {
         .unwrap();
         assert_eq!(restored.get(&arena, b"a"), Some(0));
         assert!(
-            VocabLookup::from_arena(
-                &PackedVocabulary::from_strings(&["dup".into(), "dup".into()]).unwrap()
-            )
-            .is_err()
+            VocabLookup::from_arena(&PackedVocabulary::from_strings(&["dup", "dup"]).unwrap())
+                .is_err()
         );
         let mut empty_hashes = hashes.clone();
         empty_hashes[0] = EMPTY_VOCAB_HASH;
@@ -3312,7 +3244,7 @@ mod tests {
 
     #[test]
     fn packed_bridge_table_preserves_every_pair() {
-        let vocabulary = vec!["aé中".into(), "<0xFF><0x00>z".into()];
+        let vocabulary = ["aé中", "<0xFF><0x00>z"];
         for fallback in [false, true] {
             let table = build_bigram_bridge_table(&vocabulary, fallback);
             assert_eq!(std::mem::size_of_val(&*table.bridgeable), 8192);
@@ -3357,7 +3289,7 @@ mod tests {
             .enumerate()
             .map(|(id, &len)| ("a".repeat(len), id as u32))
             .collect();
-        let bpe = Bpe::build(vocab, HashMap::new(), false, true).unwrap();
+        let bpe = Bpe::build(&vocab, HashMap::new(), false, true).unwrap();
         assert_eq!(bpe.token_lens.as_slice(), [1, 254, 255, 255, 255]);
         for (id, &len) in lengths.iter().enumerate() {
             assert!(bpe.token_length_matches(id as u32, len));
@@ -3367,7 +3299,7 @@ mod tests {
         }
         let oversized = HashMap::from([("a".repeat(65536), 0)]);
         assert!(
-            Bpe::build(oversized, HashMap::new(), false, true)
+            Bpe::build(&oversized, HashMap::new(), false, true)
                 .unwrap_err()
                 .contains("exceeds u16::MAX")
         );
@@ -3404,7 +3336,7 @@ mod tests {
             .map(|(text, token)| (text.to_string(), token))
             .collect();
         let merge_map = HashMap::from([((0, 1), (0, 0))]);
-        let bpe = Bpe::build(vocab, merge_map, false, false).unwrap();
+        let bpe = Bpe::build(&vocab, merge_map, false, false).unwrap();
 
         assert_eq!(bpe.next_match("ab"), None);
     }
@@ -3774,7 +3706,7 @@ mod tests {
             ((c3, a9), (5, c3_a9)), // byte fallback pair
             ((a9, f0), (2, a9_f0)), // cross-char byte fallback merge
         ]);
-        let bpe = Bpe::build(vocab, rules, true, false).unwrap();
+        let bpe = Bpe::build(&vocab, rules, true, false).unwrap();
         let alphabet = ['a', 'b', '▁', '中', '😀', 'é', '🚀'];
 
         for len in 0..=64 {

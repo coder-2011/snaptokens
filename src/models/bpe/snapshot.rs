@@ -2,9 +2,8 @@ use bincode::{Decode, Encode};
 
 use super::{
     BigramBridgeTable, Bpe, CrossThreadCache, EMPTY_KEY, EMPTY_VOCAB_HASH, ExactTokenMatcher,
-    ExactTokenTrie, INVALID_TOKEN, MergeAdjacency, PackedVocabulary, RankedMergeMap, Result,
-    TokenId, VocabLookup, byte_pair_initial_from_ranked, dense_tables_from_ranked,
-    initial_token_byte_map, next_bpe_id, pair_slot,
+    ExactTokenTrie, INVALID_TOKEN, MergeAdjacency, MergeShortcuts, PackedVocabulary,
+    RankedMergeMap, Result, TokenId, VocabLookup, initial_token_byte_map, next_bpe_id, pair_slot,
 };
 
 // Persist encode tables in wire order; only this module can interpret unchecked fields.
@@ -54,9 +53,10 @@ impl NativeBpeTables {
             ExactTokenMatcher::Direct(_) => None,
         };
 
-        let mut ranked_slots = Vec::new();
-        let mut ranked_keys = Vec::new();
-        let mut ranked_values = Vec::new();
+        let merges = model.merge_adj.keys.len();
+        let mut ranked_slots = Vec::with_capacity(merges);
+        let mut ranked_keys = Vec::with_capacity(merges);
+        let mut ranked_values = Vec::with_capacity(merges);
         for (slot, (&key, &value)) in model
             .ranked_merge_map
             .keys
@@ -71,9 +71,10 @@ impl NativeBpeTables {
             }
         }
 
-        let mut lookup_slots = Vec::new();
-        let mut lookup_hashes = Vec::new();
-        let mut lookup_ids = Vec::new();
+        let tokens = model.packed_vocabulary.len();
+        let mut lookup_slots = Vec::with_capacity(tokens);
+        let mut lookup_hashes = Vec::with_capacity(tokens);
+        let mut lookup_ids = Vec::with_capacity(tokens);
         for (slot, (&hash, &id)) in model
             .vocab_lookup
             .hashes
@@ -144,7 +145,9 @@ impl NativeBpeTables {
             lookup_ids,
         } = self;
 
-        let packed_vocabulary = PackedVocabulary::from_parts(token_bytes, token_offsets)?;
+        let mut bmp_char_token = vec![INVALID_TOKEN; 0x10000].into_boxed_slice();
+        let packed_vocabulary =
+            PackedVocabulary::from_parts(token_bytes, token_offsets, &mut bmp_char_token)?;
         let vocab_size = packed_vocabulary.len();
         if vocab_size == 0 || vocab_size > u32::MAX as usize {
             return Err("invalid .st vocabulary size".into());
@@ -175,7 +178,11 @@ impl NativeBpeTables {
         }
         let mut ranked_full_keys = vec![EMPTY_KEY; ranked_capacity as usize];
         let mut ranked_full_values = vec![0u64; ranked_capacity as usize];
-        for ((&slot, &key), &value) in ranked_slots.iter().zip(&ranked_keys).zip(&ranked_values) {
+        for ((slot, &key), &value) in ranked_slots
+            .into_iter()
+            .zip(&ranked_keys)
+            .zip(&ranked_values)
+        {
             let index = slot as usize;
             if index >= ranked_full_keys.len()
                 || ranked_full_keys[index] != EMPTY_KEY
@@ -233,6 +240,7 @@ impl NativeBpeTables {
             &lookup_hashes,
             &lookup_ids,
         )?;
+        drop((lookup_slots, lookup_hashes, lookup_ids));
 
         let is_orphan: Vec<bool> = is_orphan.into_iter().map(|flag| flag != 0).collect();
         for &(left, right) in &unmerge_map {
@@ -253,10 +261,11 @@ impl NativeBpeTables {
                 return Err("out-of-range .st adjacency token".into());
             }
         }
-        for (&key, &payload) in ranked_keys.iter().zip(&ranked_values) {
-            if key == EMPTY_KEY {
-                continue;
-            }
+        let mut byte_to_initial = [INVALID_TOKEN; 256];
+        byte_to_initial.copy_from_slice(&byte_to_initial_token);
+        let initial_token_byte = initial_token_byte_map(&byte_to_initial, vocab_size);
+        let mut shortcuts = MergeShortcuts::new(&byte_to_initial, byte_fallback, ranked_merges);
+        for (key, payload) in ranked_keys.into_iter().zip(ranked_values) {
             let left = (key >> 32) as u32;
             let right = key as u32;
             let merged = payload as u32;
@@ -266,6 +275,13 @@ impl NativeBpeTables {
             {
                 return Err("out-of-range .st ranked merge token".into());
             }
+            shortcuts.insert(
+                left,
+                right,
+                (payload >> 32) as u32,
+                merged,
+                &initial_token_byte,
+            );
         }
         for &(_, id) in &fused_cache_seeds {
             if id as usize >= vocab_size {
@@ -281,20 +297,8 @@ impl NativeBpeTables {
             ExactTokenMatcher::Direct(is_orphan)
         };
 
-        let mut byte_to_initial = [INVALID_TOKEN; 256];
-        byte_to_initial.copy_from_slice(&byte_to_initial_token);
         let mut byte_fallback_ids = [INVALID_TOKEN; 256];
         byte_fallback_ids.copy_from_slice(&byte_fallback_token_ids);
-        let mut bmp_char_token = vec![INVALID_TOKEN; 0x10000].into_boxed_slice();
-        for id in 0..vocab_size {
-            let token = packed_vocabulary.get(id as u32).unwrap();
-            let mut chars = token.chars();
-            if let (Some(ch), None) = (chars.next(), chars.next())
-                && (ch as u32) < 0x10000
-            {
-                bmp_char_token[ch as usize] = id as TokenId;
-            }
-        }
         let mut single_char = [INVALID_TOKEN; 128];
         single_char.copy_from_slice(&bmp_char_token[..128]);
         let token_lens = (0..vocab_size)
@@ -308,17 +312,6 @@ impl NativeBpeTables {
         let bridgeable: [u64; 1024] = bridgeable
             .try_into()
             .map_err(|_| "invalid .st bridge table")?;
-        let initial_token_byte = initial_token_byte_map(&byte_to_initial, vocab_size);
-        let byte_pair_initial =
-            byte_pair_initial_from_ranked(&ranked_keys, &ranked_values, &initial_token_byte);
-        let (dense_ranked_bits, dense_ranked_merge, dense_merge) = dense_tables_from_ranked(
-            &ranked_keys,
-            &ranked_values,
-            &byte_to_initial,
-            byte_fallback,
-            ranked_merges,
-        );
-
         Ok(Bpe {
             id: next_bpe_id(),
             matcher,
@@ -337,10 +330,10 @@ impl NativeBpeTables {
                 keys: ranked_full_keys.into(),
                 values: ranked_full_values.into(),
             },
-            byte_pair_initial: byte_pair_initial.into(),
-            dense_merge: dense_merge.into(),
-            dense_ranked_merge: dense_ranked_merge.into(),
-            dense_ranked_bits,
+            byte_pair_initial: shortcuts.byte_pair_initial.into(),
+            dense_merge: shortcuts.dense_merge.into(),
+            dense_ranked_merge: shortcuts.dense_ranked_merge.into(),
+            dense_ranked_bits: shortcuts.dense_ranked_bits,
             ranked_merges,
             fused_cache_seeds,
             merge_adj: MergeAdjacency {
@@ -362,6 +355,83 @@ mod tests {
     use super::*;
 
     use super::super::{pack_pair, tests::test_bpe};
+
+    #[test]
+    fn bmp_tables_only_contain_whole_bmp_tokens() {
+        let model: Bpe = serde_json::from_value(serde_json::json!({
+            "vocab": {"\0":0,"é":1,"中":2,"\u{ffff}":3,"😀":4,"éa":5,"aé":6,"ab":7,"éé":8,"":9},
+            "merges": []
+        }))
+        .unwrap();
+        let snapshot = NativeBpeTables::from_model(&model)
+            .unwrap()
+            .into_model()
+            .unwrap();
+        for bpe in [&model, &snapshot] {
+            let present: Vec<_> = bpe
+                .bmp_char_token
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(_, id)| id != INVALID_TOKEN)
+                .collect();
+            assert_eq!(
+                present,
+                [(0, 0), ('é' as usize, 1), ('中' as usize, 2), (0xffff, 3)]
+            );
+        }
+        let mut malformed = NativeBpeTables::from_model(&model).unwrap();
+        let supplementary = malformed.token_offsets[4] as usize;
+        malformed.token_bytes[supplementary] = 0xff;
+        assert_eq!(
+            malformed.into_model().unwrap_err(),
+            "invalid .st vocabulary utf-8"
+        );
+    }
+
+    #[test]
+    fn merge_shortcuts_match_ranks_and_token_ids() {
+        for (ranked, fallback) in [(true, false), (false, false), (true, true)] {
+            let mut vocab: super::super::Vocab = super::super::BYTE_TO_CHAR
+                .iter()
+                .enumerate()
+                .map(|(byte, ch)| (ch.to_string(), byte as u32))
+                .collect();
+            let (ab, cd) = if ranked { (256, 257) } else { (257, 256) };
+            vocab.insert("ab".into(), ab);
+            vocab.insert("cd".into(), cd);
+            let model: Bpe = serde_json::from_value(serde_json::json!({
+                "vocab": vocab, "merges":[["a", "b"], ["c", "d"]], "byte_fallback": fallback
+            }))
+            .unwrap();
+            let restored = NativeBpeTables::from_model(&model)
+                .unwrap()
+                .into_model()
+                .unwrap();
+            for bpe in [&model, &restored] {
+                for (left, right, rank, id) in [(b'a', b'b', 0, ab), (b'c', b'd', 1, cd)] {
+                    assert_eq!(
+                        bpe.byte_pair_initial[left as usize * 256 + right as usize],
+                        (rank, id)
+                    );
+                    if fallback {
+                        assert!(bpe.dense_ranked_merge.is_empty() && bpe.dense_merge.is_empty());
+                    } else if ranked {
+                        assert_eq!(bpe.dense_ranked_bits, 8);
+                        assert_eq!(
+                            bpe.dense_ranked_merge[left as usize * 256 + right as usize],
+                            id
+                        );
+                    } else {
+                        assert_eq!(
+                            bpe.dense_merge[left as usize * 512 + right as usize],
+                            pack_pair(rank, id)
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn native_snapshot_bounds_lookup_allocations_by_occupancy() {
