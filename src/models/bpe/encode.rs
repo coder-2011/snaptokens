@@ -1,13 +1,13 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 use rayon::prelude::*;
 
-use super::{BigramBridgeTable, Bpe};
+use super::{BigramBridgeTable, Bpe, EncodeStream};
 use crate::{
-    Error, Tokenizer,
-    added_tokens::Segment,
-    pre_tokenized::{PreTokenizedString, Split as PtSplit},
-    pre_tokenizers::{ByteLevel, FusedSplits, PreTokenizer},
+    Error, Normalizer, Tokenizer,
+    added_tokens::{AddedTokens, Segment},
+    pre_tokenized::{self, PreTokenizedString, Split as PtSplit},
+    pre_tokenizers::{ByteLevel, FusedSplits, PreTokenizer, forced_piece_end_ranges_with},
 };
 
 type FusedRaggedEncode = Option<(Vec<u32>, Vec<usize>)>;
@@ -27,8 +27,18 @@ impl Tokenizer {
         input: &str,
         use_parallel_cache: bool,
     ) -> Result<Option<Vec<u32>>, Error> {
-        match self.fused_byte_level() {
-            Some((bpe, None, byte_level)) if self.normalizer.is_none() => {
+        let Some(fused_byte_level) = self.fused_byte_level() else {
+            return Ok(None);
+        };
+        const SINGLE_DOC_BYTES_PER_PART: usize = 64 * 1024;
+        if input.len() >= SINGLE_DOC_BYTES_PER_PART * 2
+            && pre_tokenized::inner_parallelism_enabled()
+            && let Some(ids) = self.try_encode_partitioned(fused_byte_level, input)?
+        {
+            return Ok(Some(ids));
+        }
+        match fused_byte_level {
+            (bpe, None, byte_level) if self.normalizer.is_none() => {
                 let mut ids = Vec::with_capacity(crate::output_capacity(input.len()));
                 self.encode_fused_byte_level_into(
                     bpe,
@@ -39,7 +49,7 @@ impl Tokenizer {
                 )?;
                 Ok(Some(ids))
             }
-            Some((bpe, Some(splits), _)) => {
+            (bpe, Some(splits), _) => {
                 let mut ids = Vec::new();
                 self.encode_fused_split_into(bpe, input, splits, &mut ids, use_parallel_cache)?;
                 Ok(Some(ids))
@@ -85,6 +95,15 @@ impl Tokenizer {
             .iter()
             .map(|input| input.as_ref().len())
             .sum::<usize>();
+        const SINGLE_DOC_BYTES_PER_PART: usize = 64 * 1024;
+        if let [input] = inputs
+            && total_bytes >= SINGLE_DOC_BYTES_PER_PART * 2
+            && pre_tokenized::inner_parallelism_enabled()
+            && let Some(ids) = self.try_encode_partitioned(fused_byte_level, input.as_ref())?
+        {
+            let length = ids.len();
+            return Ok(Some((ids, vec![length])));
+        }
         let parallel_bytes =
             crate::PARALLEL_BATCH_BYTES_PER_THREAD.saturating_mul(rayon::current_num_threads());
         match fused_byte_level {
@@ -103,6 +122,199 @@ impl Tokenizer {
                 .map(Some),
             _ => Ok(None),
         }
+    }
+
+    // Splits one large document at pre-token boundaries that are exact cuts, then encodes the
+    // parts on the pool. Forced `L | W` cuts validate only tiny boundary windows against added
+    // tokens so workers handle added tokens and NFC normalization in parallel in a single pass.
+    fn try_encode_partitioned(
+        &self,
+        (bpe, splits, byte_level): (&Bpe, Option<FusedSplits<'_>>, &ByteLevel),
+        input: &str,
+    ) -> Result<Option<Vec<u32>>, Error> {
+        const SINGLE_DOC_BYTES_PER_PART: usize = 64 * 1024;
+        let parts = (input.len() / SINGLE_DOC_BYTES_PER_PART)
+            .min(rayon::current_num_threads())
+            .min(crate::WIDE_BATCH_TASKS);
+        if parts < 2 {
+            return Ok(None);
+        }
+        match splits {
+            Some(splits) if splits.can_partition() => {
+                let noop_norm = is_noop_normalizer(self.normalizer.as_ref());
+                let worker_nfc = matches!(&self.normalizer, Some(Normalizer::Nfc(_)))
+                    && !self
+                        .added_tokens
+                        .as_ref()
+                        .is_some_and(AddedTokens::has_normalized);
+                if (noop_norm || worker_nfc)
+                    && let Some(ranges) = forced_piece_end_ranges_with(input, parts, |cut| {
+                        self.is_safe_forced_cut(input, cut, true, noop_norm)
+                    })
+                {
+                    return encode_partitions(bpe, input, ranges, |part, stream| {
+                        self.stream_fused_split(part, splits, stream)
+                    })
+                    .map(Some);
+                }
+
+                if self
+                    .added_tokens
+                    .as_ref()
+                    .is_some_and(|added_tokens| added_tokens.has_match_non_normalized(input))
+                {
+                    return Ok(None);
+                }
+                let normalized = self
+                    .normalizer
+                    .as_ref()
+                    .map_or(Cow::Borrowed(input), |normalizer| {
+                        normalizer.normalize(input)
+                    });
+                let normalized = normalized.as_ref();
+                if !(noop_norm || worker_nfc)
+                    && let Some(ranges) = forced_piece_end_ranges_with(normalized, parts, |cut| {
+                        self.is_safe_forced_cut(normalized, cut, false, true)
+                    })
+                {
+                    return encode_partitions(bpe, normalized, ranges, |part, stream| {
+                        self.stream_fused_split_normalized(part, splits, stream)
+                    })
+                    .map(Some);
+                }
+                if self
+                    .added_tokens
+                    .as_ref()
+                    .is_some_and(|added_tokens| added_tokens.has_match_normalized(normalized))
+                {
+                    return Ok(None);
+                }
+                let ranges = splits.partition_ranges(normalized, parts)?;
+                if ranges.len() < 2 {
+                    return Ok(None);
+                }
+                encode_partitions(bpe, normalized, ranges, |part, stream| {
+                    Ok(splits.stream_into(part, stream)?)
+                })
+                .map(Some)
+            }
+            None if self.normalizer.is_none() && byte_level.use_regex() => {
+                if let Some(ranges) = forced_piece_end_ranges_with(input, parts, |cut| {
+                    self.is_safe_forced_cut(input, cut, true, true)
+                }) {
+                    return encode_partitions(bpe, input, ranges, |part, stream| {
+                        self.stream_fused_byte_level(part, byte_level, stream);
+                        Ok(())
+                    })
+                    .map(Some);
+                }
+                if self.added_tokens.as_ref().is_some_and(|added_tokens| {
+                    added_tokens.has_match_non_normalized(input)
+                        || added_tokens.has_match_normalized(input)
+                }) {
+                    return Ok(None);
+                }
+                let Some(ranges) = byte_level.partition_ranges(input, parts) else {
+                    return Ok(None);
+                };
+                if ranges.len() < 2 {
+                    return Ok(None);
+                }
+                encode_partitions(bpe, input, ranges, |part, stream| {
+                    byte_level.stream_fused(part, stream);
+                    Ok(())
+                })
+                .map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn is_safe_forced_cut(
+        &self,
+        input: &str,
+        cut: usize,
+        check_non_normalized: bool,
+        check_normalized: bool,
+    ) -> bool {
+        self.added_tokens.as_ref().is_none_or(|added_tokens| {
+            added_tokens.is_safe_forced_cut(input, cut, check_non_normalized, check_normalized)
+        })
+    }
+
+    fn stream_fused_byte_level(
+        &self,
+        input: &str,
+        byte_level: &ByteLevel,
+        stream: &mut EncodeStream<'_>,
+    ) {
+        if let Some(added_tokens) = &self.added_tokens
+            && added_tokens.has_candidate(input)
+        {
+            for segment in added_tokens.split(input) {
+                match segment {
+                    Segment::Token(id) => stream.push_id(id),
+                    Segment::Text(text) => byte_level.stream_fused(text, stream),
+                }
+            }
+            return;
+        }
+        byte_level.stream_fused(input, stream);
+    }
+
+    fn stream_fused_split(
+        &self,
+        input: &str,
+        splits: FusedSplits<'_>,
+        stream: &mut EncodeStream<'_>,
+    ) -> Result<(), Error> {
+        if !self.can_encode_fused_split(input) {
+            let segments = self.segment_input(input);
+            return self.for_each_normalized_segment(&segments, |segment| match segment {
+                Segment::Token(id) => {
+                    stream.push_id(id);
+                    Ok(())
+                }
+                Segment::Text(text) => {
+                    splits.stream_into(text, stream)?;
+                    // Queued pieces borrow this normalized span until it is flushed.
+                    stream.flush_pending();
+                    Ok(())
+                }
+            });
+        }
+        let normalized = self
+            .normalizer
+            .as_ref()
+            .map_or(Cow::Borrowed(input), |normalizer| {
+                normalizer.normalize(input)
+            });
+        splits.stream_into(normalized.as_ref(), stream)?;
+        if matches!(normalized, Cow::Owned(_)) {
+            // Queued pieces borrow this owned normalized span until it is flushed.
+            stream.flush_pending();
+        }
+        Ok(())
+    }
+
+    fn stream_fused_split_normalized(
+        &self,
+        input: &str,
+        splits: FusedSplits<'_>,
+        stream: &mut EncodeStream<'_>,
+    ) -> Result<(), Error> {
+        if let Some(added_tokens) = &self.added_tokens
+            && added_tokens.has_candidate_normalized(input)
+        {
+            for segment in added_tokens.split_normalized(input) {
+                match segment {
+                    Segment::Token(id) => stream.push_id(id),
+                    Segment::Text(text) => splits.stream_into(text, stream)?,
+                }
+            }
+            return Ok(());
+        }
+        Ok(splits.stream_into(input, stream)?)
     }
 
     #[inline(never)]
@@ -195,35 +407,6 @@ impl Tokenizer {
             }
             Ok((ids, lengths))
         };
-
-        if inputs.len() == 1
-            && total_bytes >= crate::PARALLEL_CACHE_BATCH_BYTES
-            && self.normalizer.is_none()
-        {
-            let input = inputs[0].as_ref();
-            let workers = rayon::current_num_threads().min(crate::WIDE_BATCH_TASKS);
-            if let Some(ranges) = splits.newline_partition_ranges(input, workers)?
-                && ranges.len() > 1
-            {
-                let chunks = ranges
-                    .into_par_iter()
-                    .map(|range| {
-                        let input = &input[range];
-                        let mut ids = Vec::with_capacity(crate::output_capacity(input.len()));
-                        bpe.append_scanned_bpe_ids("", &mut ids, true, |stream| {
-                            Ok(splits.stream_into(input, stream)?)
-                        })?;
-                        Ok(ids)
-                    })
-                    .collect::<Result<Vec<_>, Error>>()?;
-                let token_count = chunks.iter().map(Vec::len).sum();
-                let mut ids = Vec::with_capacity(token_count);
-                for chunk in chunks {
-                    ids.extend(chunk);
-                }
-                return Ok((ids, vec![token_count]));
-            }
-        }
 
         if inputs.len() < 3 || total_bytes <= parallel_bytes {
             return encode_chunk(inputs);
@@ -368,10 +551,38 @@ impl Tokenizer {
     fn can_encode_fused_split(&self, input: &str) -> bool {
         self.added_tokens.as_ref().is_none_or(|added_tokens| {
             // Normalization can introduce a match absent from the original input.
-            !(self.normalizer.is_some() && added_tokens.has_normalized())
+            !(!is_noop_normalizer(self.normalizer.as_ref()) && added_tokens.has_normalized())
                 && !added_tokens.has_candidate(input)
         })
     }
+}
+
+fn is_noop_normalizer(normalizer: Option<&Normalizer>) -> bool {
+    match normalizer {
+        None => true,
+        Some(Normalizer::Sequence(steps)) => {
+            steps.iter().all(|step| is_noop_normalizer(Some(step)))
+        }
+        Some(_) => false,
+    }
+}
+
+fn encode_partitions(
+    bpe: &Bpe,
+    input: &str,
+    ranges: Vec<Range<usize>>,
+    scan: impl Fn(&str, &mut EncodeStream<'_>) -> Result<(), Error> + Sync,
+) -> Result<Vec<u32>, Error> {
+    let parts = ranges
+        .into_par_iter()
+        .map(|range| {
+            let part = &input[range];
+            let mut ids = Vec::with_capacity(crate::output_capacity(part.len()));
+            bpe.append_scanned_bpe_ids("", &mut ids, true, |stream| scan(part, stream))?;
+            Ok(ids)
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(parts.concat())
 }
 
 fn split_on_unbridgeable_bigrams(pts: &mut PreTokenizedString, bigram_table: &BigramBridgeTable) {
@@ -407,4 +618,320 @@ fn split_on_unbridgeable_bigrams(pts: &mut PreTokenizedString, bigram_table: &Bi
     }
 
     pts.refine_splits(new_splits);
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use crate::{Tokenizer, pre_tokenized};
+
+    // Mistral Nemo's pre-tokenizer pattern.
+    const NEMO_PATTERN: &str = concat!(
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+",
+        r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*",
+        r"|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+",
+    );
+
+    const QWEN_PATTERN: &str = concat!(
+        r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}",
+        r"| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+",
+    );
+
+    fn byte_level_vocab() -> serde_json::Map<String, Value> {
+        let mut alphabet: Vec<_> = tokenizers::pre_tokenizers::byte_level::ByteLevel::alphabet()
+            .into_iter()
+            .collect();
+        alphabet.sort_unstable();
+        alphabet
+            .into_iter()
+            .enumerate()
+            .map(|(id, character)| (character.to_string(), json!(id)))
+            .collect()
+    }
+
+    fn build_test_tokenizer(
+        pre_tokenizer: Value,
+        normalizer: Value,
+        added_tokens: Value,
+        post_processor: Value,
+    ) -> (Tokenizer, tokenizers::Tokenizer) {
+        let config = json!({
+            "added_tokens": added_tokens,
+            "normalizer": normalizer,
+            "pre_tokenizer": pre_tokenizer,
+            "post_processor": post_processor,
+            "model": { "type": "BPE", "vocab": byte_level_vocab(), "merges": [] }
+        });
+        let ours = Tokenizer::from_json(config.clone()).unwrap();
+        let reference =
+            tokenizers::Tokenizer::from_bytes(serde_json::to_vec(&config).unwrap()).unwrap();
+        (ours, reference)
+    }
+
+    #[test]
+    fn markup_and_added_tokens_partition_single_documents() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+
+        // NFC + normalized=true added token: markup and normalized-added-token doc both partition.
+        let mut config =
+            crate::pre_tokenizers::tokenizer_config(true, true, json!({ "type": "NFC" }));
+        config["pre_tokenizer"]["pretokenizers"][0]["pattern"]["Regex"] = json!(NEMO_PATTERN);
+        let ours = Tokenizer::from_json(config.clone()).unwrap();
+        let reference =
+            tokenizers::Tokenizer::from_bytes(serde_json::to_vec(&config).unwrap()).unwrap();
+        let encode_part = |tok: &Tokenizer, document: &str| {
+            pool.install(|| tok.try_encode_partitioned(tok.fused_byte_level().unwrap(), document))
+                .unwrap()
+        };
+
+        // 1 MiB+ markup-heavy document with zero `L | W` pairs and no added token matches
+        // still partitions via the piece-end fallback.
+        let unit = "<p>[[e\u{301}]] [e\u{301} e\u{301} x</p>\n";
+        let markup = unit.repeat((1024usize * 1024).div_ceil(unit.len()));
+        assert!(markup.len() >= 1024 * 1024);
+        let ids = encode_part(&ours, &markup).expect("1 MiB markup partitions");
+        assert_eq!(
+            ids,
+            reference.encode(markup.as_str(), false).unwrap().get_ids()
+        );
+
+        // Zero `L | W` pairs + added token match falls back cleanly and matches HF.
+        let with_non_norm = format!("{markup}[e\u{301}?]");
+        assert_eq!(encode_part(&ours, &with_non_norm), None);
+        assert_eq!(
+            ours.encode(&with_non_norm, false).unwrap(),
+            reference
+                .encode(with_non_norm.as_str(), false)
+                .unwrap()
+                .get_ids()
+        );
+
+        // Markup with `L | W` cuts + normalized=true added token partitions via forced cuts.
+        let prose_markup = "<p>[[e\u{301}]] [e\u{301} e\u{301} word </p>\n".repeat(5000);
+        let with_norm = format!("{prose_markup}e\u{301}!");
+        let ids = encode_part(&ours, &with_norm).expect("normalized added token partitions");
+        assert_eq!(
+            ids,
+            reference
+                .encode(with_norm.as_str(), false)
+                .unwrap()
+                .get_ids()
+        );
+
+        // NFC + non-normalized-only added tokens (Qwen3 / MiniMax shape): partitions even WITH added tokens!
+        let mut nfc_no_norm =
+            crate::pre_tokenizers::tokenizer_config(true, false, json!({ "type": "NFC" }));
+        nfc_no_norm["pre_tokenizer"]["pretokenizers"][0]["pattern"]["Regex"] = json!(QWEN_PATTERN);
+        let ours_qwen = Tokenizer::from_json(nfc_no_norm.clone()).unwrap();
+        let ref_qwen =
+            tokenizers::Tokenizer::from_bytes(serde_json::to_vec(&nfc_no_norm).unwrap()).unwrap();
+        let doc_with_at = format!(
+            "[e\u{301}?]{}[e\u{301}?]{}[e\u{301}?]",
+            "<p>cafe\u{301} word </p>\n".repeat(4096),
+            "<p>next word </p>\n".repeat(4096),
+        );
+        let ids = encode_part(&ours_qwen, &doc_with_at)
+            .expect("NFC without normalized added tokens partitions with added tokens");
+        assert_eq!(
+            ids,
+            ref_qwen
+                .encode(doc_with_at.as_str(), false)
+                .unwrap()
+                .get_ids()
+        );
+    }
+
+    #[test]
+    fn boundary_added_tokens_match_hugging_face_across_flags_and_normalizers() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let added_tokens = json!([
+            {"id": 256, "content": "endr", "single_word": false, "lstrip": false, "rstrip": true, "normalized": false, "special": true},
+            {"id": 257, "content": "<ls>", "single_word": false, "lstrip": true, "rstrip": false, "normalized": false, "special": true},
+            {"id": 258, "content": " sw", "single_word": true, "lstrip": false, "rstrip": false, "normalized": false, "special": false},
+            {"id": 259, "content": "span cut", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": false},
+            {"id": 260, "content": "plain", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": false},
+            {"id": 261, "content": " ok", "single_word": false, "lstrip": true, "rstrip": true, "normalized": false, "special": false},
+            {"id": 262, "content": "abcdefgh", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": false},
+            {"id": 263, "content": "efgh ", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": false},
+            {"id": 264, "content": "<both>", "single_word": true, "lstrip": true, "rstrip": true, "normalized": false, "special": true},
+            {"id": 265, "content": "<norm>", "single_word": false, "lstrip": true, "rstrip": true, "normalized": true, "special": false},
+            {"id": 266, "content": "nendr", "single_word": false, "lstrip": false, "rstrip": true, "normalized": true, "special": false},
+            {"id": 267, "content": " nsw", "single_word": true, "lstrip": false, "rstrip": false, "normalized": true, "special": false},
+        ]);
+
+        let pre_tokenizers = [
+            json!({
+                "type": "Sequence",
+                "pretokenizers": [
+                    {"type": "Split", "pattern": {"Regex": NEMO_PATTERN}, "behavior": "Isolated", "invert": false},
+                    {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}
+                ]
+            }),
+            json!({
+                "type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": true
+            }),
+        ];
+
+        let probes = [
+            "endr   next ",
+            "word   <ls> next ",
+            "word sw next ",
+            "span cut next ",
+            "plain next ",
+            "word ok   next ",
+            "abcdefgh next ",
+            "word   <both>   next ",
+            "word   <norm>   next ",
+            "nendr   next ",
+            "word nsw next ",
+        ];
+
+        let base = "alpha beta gamma delta ".repeat(6400);
+        assert!(base.len() >= 128 * 1024);
+
+        for (pt_idx, pt) in pre_tokenizers.iter().enumerate() {
+            let normalizers: Vec<Value> = if pt_idx == 0 {
+                vec![
+                    Value::Null,
+                    json!({"type": "Sequence", "normalizers": []}),
+                    json!({"type": "NFC"}),
+                ]
+            } else {
+                vec![Value::Null]
+            };
+
+            for normalizer in normalizers {
+                let (ours, reference) = build_test_tokenizer(
+                    pt.clone(),
+                    normalizer.clone(),
+                    added_tokens.clone(),
+                    Value::Null,
+                );
+                for probe in probes {
+                    for shift in 0..8 {
+                        let mut doc = base.clone();
+                        // Plant probe right on every 1/4, 2/4, 3/4 partition target!
+                        for part in [3usize, 2, 1] {
+                            let target = (part * doc.len() / 4).saturating_sub(shift);
+                            let at = (target..).find(|&i| doc.is_char_boundary(i)).unwrap();
+                            doc.insert_str(at, probe);
+                        }
+                        let expected = reference.encode(doc.as_str(), false).unwrap();
+                        let expected = expected.get_ids();
+
+                        let partitioned = pool
+                            .install(|| {
+                                ours.try_encode_partitioned(ours.fused_byte_level().unwrap(), &doc)
+                            })
+                            .unwrap();
+                        if normalizer != json!({"type": "NFC"}) {
+                            assert!(
+                                partitioned.is_some(),
+                                "pt={pt_idx} norm={normalizer} probe={probe:?} shift={shift} failed to partition"
+                            );
+                        }
+                        if let Some(ids) = partitioned {
+                            assert_eq!(
+                                ids, expected,
+                                "pt={pt_idx} norm={normalizer} probe={probe:?} shift={shift}"
+                            );
+                        }
+                        let encoded = pool.install(|| ours.encode(&doc, false)).unwrap();
+                        assert_eq!(
+                            encoded, expected,
+                            "encode pt={pt_idx} norm={normalizer} probe={probe:?} shift={shift}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn encode_and_batch_apis_partition_with_and_without_special_tokens() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let added_tokens = json!([
+            {"id": 256, "content": "<s>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true},
+            {"id": 257, "content": "</s>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true},
+            {"id": 258, "content": "<|turn|>", "single_word": false, "lstrip": true, "rstrip": true, "normalized": false, "special": true},
+        ]);
+        let pre_tokenizer = json!({
+            "type": "Sequence",
+            "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": QWEN_PATTERN}, "behavior": "Isolated", "invert": false},
+                {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}
+            ]
+        });
+        let post_processor = json!({
+            "type": "TemplateProcessing",
+            "single": [
+                {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                {"Sequence": {"id": "A", "type_id": 0}},
+                {"SpecialToken": {"id": "</s>", "type_id": 0}}
+            ],
+            "pair": [
+                {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                {"Sequence": {"id": "A", "type_id": 0}},
+                {"SpecialToken": {"id": "</s>", "type_id": 0}},
+                {"Sequence": {"id": "B", "type_id": 1}},
+                {"SpecialToken": {"id": "</s>", "type_id": 1}}
+            ],
+            "special_tokens": {
+                "<s>": {"id": "<s>", "ids": [256], "tokens": ["<s>"]},
+                "</s>": {"id": "</s>", "ids": [257], "tokens": ["</s>"]}
+            }
+        });
+        let (ours, reference) = build_test_tokenizer(
+            pre_tokenizer,
+            json!({"type": "NFC"}),
+            added_tokens,
+            post_processor,
+        );
+        let doc = "hello cafe\u{301} <|turn|> world 12345\n".repeat(4500);
+        assert!(doc.len() >= 128 * 1024);
+
+        for add_special_tokens in [false, true] {
+            let expected = reference
+                .encode(doc.as_str(), add_special_tokens)
+                .unwrap()
+                .get_ids()
+                .to_vec();
+            let from_encode = pool
+                .install(|| ours.encode(&doc, add_special_tokens))
+                .unwrap();
+            let from_serial = pool
+                .install(|| {
+                    pre_tokenized::without_inner_parallelism(|| {
+                        ours.encode(&doc, add_special_tokens)
+                    })
+                })
+                .unwrap();
+            let from_batch = pool
+                .install(|| ours.encode_batch(&[doc.as_str()], add_special_tokens))
+                .unwrap();
+            let (ragged_ids, ragged_lens) = pool
+                .install(|| ours.encode_batch_ragged(&[doc.as_str()], add_special_tokens))
+                .unwrap();
+
+            assert_eq!(from_encode, expected, "encode special={add_special_tokens}");
+            assert_eq!(from_serial, expected, "serial special={add_special_tokens}");
+            assert_eq!(
+                from_batch,
+                vec![expected.clone()],
+                "batch special={add_special_tokens}"
+            );
+            assert_eq!(ragged_ids, expected, "ragged special={add_special_tokens}");
+            assert_eq!(ragged_lens, vec![expected.len()]);
+        }
+    }
 }
