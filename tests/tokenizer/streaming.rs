@@ -1,5 +1,6 @@
 use crate::common::load_tokenizer;
-use snaptokens::{DecodeStream, decode_stream_step};
+use serde_json::{Value, json};
+use snaptokens::{DecodeStream, Tokenizer, decode_stream_step};
 
 #[test]
 fn streaming_reconstructs_text_for_single_and_batched_steps() {
@@ -84,4 +85,140 @@ fn stream_state_remains_bounded_and_rejects_invalid_prefix() {
     )
     .unwrap_err();
     assert!(error.starts_with("Invalid prefix encountered"), "{error}");
+}
+
+fn stream_config(first: &str, decoder: Value) -> Value {
+    // 2–5 decode to the four raw bytes of 🌍, 6 is malformed UTF-8, 7 is
+    // a literal replacement, and 8–10 spell its bytes across three IDs.
+    json!({
+        "version": "1.0",
+        "model": {"type": "BPE", "merges": [], "vocab": {
+            (first): 0, "b": 1, "ð": 2, "Ł": 3, "Į": 4, "į": 5,
+            "ÿ": 6, "�": 7, "ï": 8, "¿": 9, "½": 10, "": 11
+        }},
+        "added_tokens": [{"id": 12, "content": "<s>", "special": true,
+                          "single_word": false, "lstrip": false, "rstrip": false,
+                          "normalized": false}],
+        "decoder": decoder,
+    })
+}
+
+fn byte_level() -> Value {
+    json!({"type": "ByteLevel", "add_prefix_space": false,
+           "trim_offsets": false, "use_regex": false})
+}
+
+#[test]
+fn byte_level_stream_matches_hugging_face_per_step() {
+    for decoder in [
+        byte_level(),
+        json!({"type": "Sequence", "decoders": [byte_level()]}),
+    ] {
+        let config = stream_config("a", decoder);
+        let tokenizer = Tokenizer::from_json(config.clone()).unwrap();
+        let hf = tokenizers::Tokenizer::from_bytes(serde_json::to_vec(&config).unwrap()).unwrap();
+        for skip in [false, true] {
+            for prompt in [
+                &[][..],
+                &[0],
+                &[6, 0],
+                &[2],
+                &[2, 3, 4],
+                &[2, 3, 4, 5],
+                &[7],
+                &[8, 9, 10],
+                &[11, 12, u32::MAX],
+            ] {
+                let mut stream = DecodeStream::new(prompt.to_vec(), skip);
+                let (mut ids, mut prefix, mut index) = (prompt.to_vec(), String::new(), 0);
+                for chunk in [
+                    &[][..],
+                    &[u32::MAX, 11, 12],
+                    &[3, 4],
+                    &[5],
+                    &[6],
+                    &[7],
+                    &[0],
+                    &[8, 9],
+                    &[10],
+                    &[1, 12, 0],
+                    &[2, 3],
+                    &[4],
+                    &[5, 1],
+                    &[],
+                ] {
+                    let expected = tokenizers::tokenizer::step_decode_stream(
+                        &*hf,
+                        chunk.to_vec(),
+                        skip,
+                        &mut ids,
+                        &mut prefix,
+                        &mut index,
+                    )
+                    .unwrap();
+                    let actual = match chunk {
+                        &[id] => stream.step_one(&tokenizer, id),
+                        _ => stream.step_slice(&tokenizer, chunk),
+                    }
+                    .unwrap();
+                    assert_eq!(
+                        actual, expected,
+                        "prompt={prompt:?}, chunk={chunk:?}, skip={skip}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn switching_tokenizers_preserves_overlap_and_invalid_prefix_errors() {
+    let original = stream_config("a", byte_level());
+    let replacement = Tokenizer::from_json(stream_config("z", byte_level())).unwrap();
+    let no_decoder = Tokenizer::from_json(stream_config("z", Value::Null)).unwrap();
+    for (prompt, before_switch) in [
+        (vec![], vec![0]),
+        (vec![0], vec![]),        // clean prompt, empty first step
+        (vec![6, 0], vec![2, 3]), // lossy clean prompt, withheld continuation
+        (vec![2, 3], vec![4]),
+        (vec![12], vec![u32::MAX]), // empty decoded prefix
+    ] {
+        let mut stream = DecodeStream::new(prompt.clone(), true);
+        let (mut ids, mut prefix, mut index) = (prompt, String::new(), 0);
+        // The original may be dropped or moved between calls.
+        let tokenizer = Tokenizer::from_json(original.clone()).unwrap();
+        let moved = Box::new(tokenizer);
+        assert_eq!(
+            stream.step_slice(&moved, &before_switch),
+            decode_stream_step(
+                &moved,
+                before_switch,
+                true,
+                &mut ids,
+                &mut prefix,
+                &mut index
+            ),
+        );
+        drop(moved);
+        for (tokenizer, chunk) in [
+            (&replacement, vec![1]),
+            (&replacement, vec![5, 1]),
+            (&no_decoder, vec![0, 1]),
+            (&replacement, vec![u32::MAX]),
+        ] {
+            assert_eq!(
+                stream.step_slice(tokenizer, &chunk),
+                decode_stream_step(tokenizer, chunk, true, &mut ids, &mut prefix, &mut index),
+            );
+        }
+    }
+    let mut stream = DecodeStream::new(vec![0], false);
+    assert_eq!(
+        stream.step_one(&no_decoder, 1).unwrap().as_deref(),
+        Some("b")
+    );
+    assert_eq!(
+        stream.step_slice(&no_decoder, &[0, 1]).unwrap().as_deref(),
+        Some("zb")
+    );
 }
