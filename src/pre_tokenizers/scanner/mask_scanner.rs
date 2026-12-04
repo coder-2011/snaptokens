@@ -192,15 +192,21 @@ unsafe fn nn_at_full(bytes: &[u8], index: usize) -> bool {
 
 #[inline(always)]
 fn digit_run_splits3(d: u64) -> u64 {
-    let mut b = d & !(d << 1);
-    let mut c = d & (d >> 1) & (d >> 2) & (d >> 3);
-    let mut sh = 3u32;
-    while sh < 64 {
-        b |= (b & c) << sh;
-        c &= c >> sh;
-        sh <<= 1;
+    let pairs = d & (d >> 1);
+    if pairs == 0 {
+        return d;
     }
-    b
+    let starts = d ^ (pairs << 1);
+    if pairs & (pairs >> 2) == 0 {
+        return starts;
+    }
+
+    // Each run has one start. Add the starts in each of the three phases:
+    // the carry clears those runs, and intersecting with that phase selects
+    // every third byte beginning at the original start.
+    const EVERY_THIRD: u64 = 0x9249_2492_4924_9249;
+    let phase = |lanes| d.wrapping_add(starts & lanes) & lanes;
+    d & !(phase(EVERY_THIRD) | phase(EVERY_THIRD << 1) | phase(EVERY_THIRD << 2))
 }
 
 trait MaskScheme {
@@ -299,8 +305,23 @@ impl MaskState {
                     self.scan += 64;
                 }
                 if self.scan + 70 > len {
-                    self.scalar_until = usize::MAX;
-                    continue;
+                    let last_batch = len.saturating_sub(70);
+                    // Leave small tails to scalar scanning (24 usable bytes plus lookahead).
+                    if self.mask_base >= last_batch || len - self.pos < 30 {
+                        self.scalar_until = usize::MAX;
+                        continue;
+                    }
+                    // Anchor the last SIMD window at EOF rather than falling back on
+                    // a short grid window. Ignore any lanes preceding the proved boundary.
+                    self.scan = last_batch;
+                    // The replacement window may start in a piece already partly
+                    // scanned by the old grid (e.g. in the middle of CR/LF). Advance
+                    // exact scalar pieces past the leading carry region, then discard
+                    // all mask bits before that newly proved boundary.
+                    self.scalar_until = last_batch + 8;
+                    if self.pos < self.scalar_until {
+                        continue;
+                    }
                 }
                 let (usable, bad) = if self.pre_base == self.scan {
                     (self.pre_usable, self.pre_bad)
@@ -935,21 +956,15 @@ fn qwen_algebra<const WORD_MARKS: bool, const DIGITS3: bool>(
         & !previous_tail_ws
         & !absorbed_prefix;
 
-    let digit_boundaries = if DIGITS3 && masks.d & (masks.d >> 1) != 0 {
+    let digit_boundaries = if DIGITS3 {
         digit_run_splits3(masks.d)
-    } else if DIGITS3 {
-        masks.d
     } else {
         masks.d | (unicode.n & !unicode.cont)
     };
     let punctuation_boundaries = other & !unicode.cont & !previous_other & !previous_space;
 
     let absorbed_newline_seed = masks.n & ((other << 1) | carries.po);
-    let absorbed_newlines = if absorbed_newline_seed == 0 {
-        0
-    } else {
-        smear_up(absorbed_newline_seed, masks.n)
-    };
+    let absorbed_newlines = smear_up(absorbed_newline_seed, masks.n);
     let effective_whitespace = whitespace & !absorbed_newlines;
     let mut bad = unicode.resid | (unicode.resid << 1) | (unicode.resid >> 1);
 
@@ -1277,15 +1292,11 @@ unsafe fn qwen_batch_masks_avx2<const WORD_MARKS: bool, const DIGITS3: bool>(
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[inline(always)]
 fn smear_up(seed: u64, within: u64) -> u64 {
-    let mut a = seed;
-    let mut m = within;
-    let mut sh = 1u32;
-    while sh < 64 {
-        a |= (a << sh) & m;
-        m &= m << sh;
-        sh <<= 1;
-    }
-    a
+    debug_assert_eq!(seed & !within, 0);
+    // A seed starts a carry through the set bits above it, clearing them.
+    // A carry arriving at another seed can leave that bit set: include seeds
+    // explicitly, and mask off all bits outside the original runs.
+    seed | (within & !within.wrapping_add(seed))
 }
 
 // Every byte of a Unicode scalar carries its class, so byte adjacency represents character adjacency.
@@ -1737,11 +1748,7 @@ fn mask_algebra<F: MaskFlavor>(
         am.n
     };
     let abs_seed = (am.n & ((ob << 1) | po)) | (u64::from(p_abs) & tcls);
-    let abs_t = if abs_seed == 0 {
-        0
-    } else {
-        smear_up(abs_seed, tcls)
-    };
+    let abs_t = smear_up(abs_seed, tcls);
     let ob_eff = ob & !abs_t;
 
     let len1 = !(contm | uni.lead2 | uni.lead3 | uni.lead4);
@@ -1763,7 +1770,7 @@ fn mask_algebra<F: MaskFlavor>(
     let b_su = ub & !contm & p_sl;
     let b_letters = (lb & !contm & !p_l & !p_s & !p_wt & !absorb) | b_su;
 
-    let b_digits = if F::THREE_DIGIT_NUMBERS && am.d & (am.d >> 1) != 0 {
+    let b_digits = if F::THREE_DIGIT_NUMBERS {
         digit_run_splits3(am.d)
     } else {
         am.d
@@ -2354,22 +2361,14 @@ fn deepseek_ascii_ends(masks: AsciiMasks, shift: u32, last_block: bool) -> (u64,
     let prefixes = (word_starts >> 1) & optional_prefix;
     let word_starts = (word_starts & !(prefixes << 1)) | prefixes;
 
-    let digits = if d & (d << 1) & (d << 2) & (d << 3) != 0 {
-        digit_run_splits3(d)
-    } else {
-        d & !(d << 1)
-    };
+    let digits = digit_run_splits3(d);
     let gap_starts = other & !(other << 1);
 
     // Punctuation absorbs its contiguous CR/LF suffix. The remaining whitespace
     // matches through the last CR/LF in each run; a non-newline suffix leaves
     // its last byte before non-whitespace, unless isolated by the number stage.
     let punct_newline = n & (p << 1);
-    let w = if punct_newline == 0 {
-        w
-    } else {
-        w & !smear_up(punct_newline, n)
-    };
+    let w = w & !smear_up(punct_newline, n);
     let live_newlines = n & w;
     let mut after_newline = w & !n & (live_newlines << 1);
     if after_newline != 0 {
@@ -2497,6 +2496,60 @@ fn walk_deepseek(
 #[inline(never)]
 fn advance_deepseek_mask_fallback(input: &str, pos: usize) -> usize {
     super::advance_deepseek_piece(input, pos)
+}
+
+#[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
+mod carry_tests {
+    use super::*;
+
+    fn check(mask: u64, seed: u64) {
+        let seed = seed & mask;
+        let mut smeared = 0;
+        let mut triples = 0;
+        let mut reached = false;
+        let mut run = 0u32;
+        for i in 0..64 {
+            let bit = 1 << i;
+            if mask & bit == 0 {
+                reached = false;
+                run = 0;
+                continue;
+            }
+            reached |= seed & bit != 0;
+            if reached {
+                smeared |= bit;
+            }
+            if run.is_multiple_of(3) {
+                triples |= bit;
+            }
+            run += 1;
+        }
+        assert_eq!(smear_up(seed, mask), smeared, "{mask:#x} {seed:#x}");
+        assert_eq!(digit_run_splits3(mask), triples, "{mask:#x}");
+    }
+
+    #[test]
+    fn arithmetic_masks_match_scalar_runs() {
+        // Exhaust every local shape near both a normal byte and the
+        // wrapping carry at bit 63, then exercise longer mixed runs.
+        for shift in [0, 23, 56] {
+            for mask in 0..=255 {
+                for seed in 0..=255 {
+                    check(mask << shift, seed << shift);
+                }
+            }
+        }
+        for bit in 0..64 {
+            check(u64::MAX << bit, 0x5555_5555_5555_5555);
+        }
+        let mut mask = 0xd1b5_4a32_d192_ed03u64;
+        for _ in 0..10_000 {
+            mask ^= mask << 13;
+            mask ^= mask >> 7;
+            mask ^= mask << 17;
+            check(mask, mask.rotate_right(13));
+        }
+    }
 }
 
 #[cfg(test)]

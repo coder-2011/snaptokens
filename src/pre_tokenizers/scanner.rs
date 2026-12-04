@@ -1495,6 +1495,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn final_simd_window_matches_scalar_across_reanchored_seams() {
+        use PatternId::*;
+        for prefix_len in 50..=73 {
+            for edge in [
+                "\r\n next",
+                "   \r\n\r\n\t  x",
+                "123456789123456789",
+                "'ll'd we're",
+                "é\u{2003}一\u{301}'ſ",
+                "HTTPServer/\r\n",
+            ] {
+                let prefix = "a".repeat(prefix_len);
+                let head = format!("{prefix}{edge}");
+                for len in [121, 127, 128, 133, 191, 192, 197] {
+                    let tail = " z\t12 !all \r\n".repeat(16);
+                    let input = format!("{head}{}", &tail[..len - head.len()]);
+                    let compare = |pattern, scalar: fn(&str, usize) -> Option<usize>| {
+                        let mut expected = Vec::new();
+                        scan_matches(&input, scalar, |start, end| expected.push((start, end)));
+                        let mut actual = Vec::new();
+                        PatternId::for_each_match(pattern, &input, |start, end| {
+                            actual.push((start, end));
+                        });
+                        assert_eq!(actual, expected, "{pattern:?} {input:?}");
+                    };
+                    compare(Gpt2, |s, pos| Some(advance_gpt2(s, pos, false)));
+                    compare(Qwen, scan_qwen::<false, 1>);
+                    compare(QwenMark, scan_qwen::<true, 1>);
+                    compare(PhiGlm, scan_qwen::<false, 3>);
+                    compare(Llama, scan_llama::<false, 1>);
+                    compare(LlamaContraction, scan_llama::<true, 3>);
+                    compare(Kimi, scan_kimi);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn llama_mask_matches_scalar() {
         fn compare<const CONTRACTIONS: bool, const DIGITS: usize>(input: &str) {
             let mut expected = Vec::new();
