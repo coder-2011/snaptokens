@@ -425,20 +425,19 @@ impl CompiledDecoder {
                 if end & stop_mask != 0 || capacity - len < piece_len + WINDOW {
                     break;
                 }
+                debug_assert!((end & OFFSET) as usize + WINDOW <= self.bytes.len());
                 // SAFETY: at most `piece_len + WINDOW <= capacity - len` bytes are written
-                // past `len`, and `len` grows only over the copied piece.
+                // past `len`, and `len` grows only over the copied piece. `compile` pads
+                // the arena with `WINDOW` initialized bytes after the final span.
                 unsafe {
+                    let source = self.bytes.as_ptr().add(start);
                     let destination = dst.add(len);
                     if piece_len <= WINDOW {
-                        // The padded arena always holds a full window; a typed copy keeps
-                        // it one fixed-width move rather than a `memcpy` call.
-                        let window: [u8; WINDOW] = self.bytes[start..][..WINDOW]
-                            .try_into()
-                            .unwrap_or_else(|_| unreachable!());
+                        // A typed copy keeps the window one fixed-width move rather than a `memcpy` call.
+                        let window = source.cast::<[u8; WINDOW]>().read_unaligned();
                         destination.cast::<[u8; WINDOW]>().write_unaligned(window);
                     } else {
-                        let piece = self.piece(start, end);
-                        destination.copy_from_nonoverlapping(piece.as_ptr(), piece.len());
+                        destination.copy_from_nonoverlapping(source, piece_len);
                     }
                 }
                 len += piece_len;
