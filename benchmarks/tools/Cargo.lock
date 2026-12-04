@@ -1563,6 +1563,7 @@ dependencies = [
  "libc",
  "memchr",
  "rayon",
+ "regex-syntax",
  "serde",
  "serde_json",
  "spm_precompiled",

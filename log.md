@@ -4840,3 +4840,17 @@ committing and pushing all changes and landing them on the default branch.
 GitHub identifies that branch as main. This authorizes publishing the requested
 implementation and its evidence; it does not change the measured verdict,
 general champion, portability status, or package-release authorization.
+
+### Correctness: align fixed-scanner Unicode properties with Hugging Face
+
+Parent SHA: `86dcfea1cf1746e33ed61a4914881dd7a70f3851`.
+Hypothesis: Unicode 17 scanner category data changes legal token boundaries relative to the pinned HF/Oniguruma Unicode 16 reference. Source both scanner tables from the same verified Unicode 16 ranges.
+Measured hot cost: Not an optimization; retain existing table size, hot indexing, dispatch, and ASCII handling.
+Invariant: Each scanner property range must match HF 0.22.2 for all valid Unicode scalars; classes may not change the existing grammar or API.
+Representation being preserved or changed: Preserve the scalar byte and SIMD nibble representations; replace only their cold property source.
+Expected winning strata: Exact token IDs on inputs whose relevant properties differ between Unicode 16 and 17.
+Expected adverse strata: First Unicode encode could incur extra property table initialization or binary footprint; measure independently.
+Smallest files that need changing: Scanner table builders, dependency/consumer locks, and focused property and semantic regression tests.
+Mechanism evidence: Clean GLM-4.7 encodes `꟎'S[` to `[166,253,236,13264,58]`; HF 0.22.2 emits `[166,253,236,6,50,58]`. Eight other pinned model JSONs reproduce the same split difference.
+Acceptance rule: Exact HF property and scanner-output checks, full correctness suite, and no material throughput/resource regression.
+Rejection rule: Any newly divergent property/ID, scalar/SIMD divergence, disproportionate resource cost, or unresolved gate failure.
