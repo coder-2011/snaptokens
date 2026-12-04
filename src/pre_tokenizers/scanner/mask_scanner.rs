@@ -355,40 +355,34 @@ trait MaskFlavor {
 }
 
 fn build_mask_class_table() -> Box<[u8]> {
-    use icu_properties::{
-        CodePointMapData, CodePointSetData,
-        props::{GeneralCategory, GeneralCategoryGroup, Script, WhiteSpace},
-    };
+    use super::{HAN, LETTER, LOWER_WORD, MARK, NUMBER, PUNCT_OR_SYMBOL, UPPER_WORD, WHITESPACE};
+
+    const UPPER_LETTER: u8 = LETTER | UPPER_WORD;
+    const LOWER_LETTER: u8 = LETTER | LOWER_WORD;
+    const CASELESS_LETTER: u8 = LETTER | UPPER_WORD | LOWER_WORD;
+    const MARK_FLAGS: u8 = MARK | UPPER_WORD | LOWER_WORD;
 
     let mut classes = vec![MaskCharClass::Other as u8; 0x110000];
-    let categories = CodePointMapData::<GeneralCategory>::new();
-    for (category, class) in [
-        (GeneralCategory::UppercaseLetter, MaskCharClass::Upper),
-        (GeneralCategory::TitlecaseLetter, MaskCharClass::Upper),
-        (GeneralCategory::LowercaseLetter, MaskCharClass::Lower),
-        (GeneralCategory::ModifierLetter, MaskCharClass::Caseless),
-        (GeneralCategory::OtherLetter, MaskCharClass::Caseless),
-    ] {
-        for range in categories.iter_ranges_for_value(category) {
-            classes[*range.start() as usize..=*range.end() as usize].fill(class as u8);
-        }
-    }
-    for (group, class) in [
-        (GeneralCategoryGroup::Mark, MaskCharClass::Mark),
-        (GeneralCategoryGroup::Number, MaskCharClass::Number),
-    ] {
-        for range in categories.iter_ranges_for_group(group) {
-            classes[*range.start() as usize..=*range.end() as usize].fill(class as u8);
-        }
-    }
-    for range in CodePointSetData::new::<WhiteSpace>().iter_ranges() {
-        classes[*range.start() as usize..=*range.end() as usize]
-            .fill(MaskCharClass::Whitespace as u8);
-    }
-    for range in CodePointMapData::<Script>::new().iter_ranges_for_value(Script::Han) {
-        for class in &mut classes[*range.start() as usize..=*range.end() as usize] {
-            *class |= MASK_HAN;
-        }
+    for &(property, flags) in super::SCANNER_PROPERTIES {
+        let class = match flags {
+            HAN => {
+                super::for_each_property_range(property, |range| {
+                    for class in &mut classes[range] {
+                        *class |= MASK_HAN;
+                    }
+                });
+                continue;
+            }
+            PUNCT_OR_SYMBOL => continue,
+            MARK_FLAGS => MaskCharClass::Mark,
+            NUMBER => MaskCharClass::Number,
+            WHITESPACE => MaskCharClass::Whitespace,
+            UPPER_LETTER => MaskCharClass::Upper,
+            LOWER_LETTER => MaskCharClass::Lower,
+            CASELESS_LETTER => MaskCharClass::Caseless,
+            _ => unreachable!("unknown scanner class"),
+        };
+        super::for_each_property_range(property, |range| classes[range].fill(class as u8));
     }
     classes
         .as_chunks::<2>()
@@ -2497,6 +2491,84 @@ fn walk_deepseek(
 #[inline(never)]
 fn advance_deepseek_mask_fallback(input: &str, pos: usize) -> usize {
     super::advance_deepseek_piece(input, pos)
+}
+
+#[cfg(test)]
+#[test]
+fn unicode_mask_classes_match_scalar() {
+    use super::{HAN, LETTER, LOWER_WORD, MARK, NUMBER, UPPER_WORD, WHITESPACE, unicode_class};
+
+    let table = MaskClassTable::get();
+    for ch in (0..=0x10ffff).filter_map(char::from_u32) {
+        let (class, han) = table.class_and_han(ch as u32);
+        let flags = unicode_class(ch);
+        assert_eq!(han, flags & HAN != 0, "{ch:?}");
+        let expected = if flags & LETTER != 0 {
+            match flags & (UPPER_WORD | LOWER_WORD) {
+                UPPER_WORD => MaskCharClass::Upper,
+                LOWER_WORD => MaskCharClass::Lower,
+                _ => MaskCharClass::Caseless,
+            }
+        } else if flags & MARK != 0 {
+            MaskCharClass::Mark
+        } else if flags & NUMBER != 0 {
+            MaskCharClass::Number
+        } else if flags & WHITESPACE != 0 {
+            MaskCharClass::Whitespace
+        } else {
+            MaskCharClass::Other
+        };
+        assert_eq!(class, expected, "{ch:?}");
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+#[test]
+fn unicode_scanner_masks_match_across_x86_isas() {
+    if !avx2_scanner_available() || !avx512_scanner_available() {
+        return;
+    }
+    for start in 0..64 {
+        let text = format!(
+            "{}\u{a7ce}'S[ A\u{32ced}b \u{11de0}123 e\u{1e6e3}n {}",
+            " ".repeat(start),
+            "Word 123 !".repeat(14),
+        );
+        let bytes = text.as_bytes();
+        for scan in (0..=bytes.len() - 70).step_by(64) {
+            // Both feature sets were checked above and each load fits the input.
+            unsafe {
+                assert_eq!(
+                    r50k_batch_masks_avx2(bytes, scan),
+                    r50k_batch_masks_avx512(bytes, scan),
+                );
+                assert_eq!(
+                    qwen_batch_masks_avx2::<false, false>(bytes, scan),
+                    qwen_batch_masks_avx512::<false, false>(bytes, scan),
+                );
+                assert_eq!(
+                    qwen_batch_masks_avx2::<true, false>(bytes, scan),
+                    qwen_batch_masks_avx512::<true, false>(bytes, scan),
+                );
+                assert_eq!(
+                    qwen_batch_masks_avx2::<false, true>(bytes, scan),
+                    qwen_batch_masks_avx512::<false, true>(bytes, scan),
+                );
+                assert_eq!(
+                    batch_masks_avx2::<ContractionScheme>(bytes, scan),
+                    batch_masks_avx512::<ContractionScheme>(bytes, scan),
+                );
+                assert_eq!(
+                    batch_masks_avx2::<PlainScheme>(bytes, scan),
+                    batch_masks_avx512::<PlainScheme>(bytes, scan),
+                );
+                assert_eq!(
+                    batch_masks_avx2::<KimiScheme>(bytes, scan),
+                    batch_masks_avx512::<KimiScheme>(bytes, scan),
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]

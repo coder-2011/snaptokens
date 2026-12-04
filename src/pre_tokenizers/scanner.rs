@@ -340,50 +340,47 @@ fn unit_at_non_ascii(input: &str, pos: usize) -> Unit {
     }
 }
 
-fn build_generic_unicode_class_table() -> Box<[u8]> {
-    use icu_properties::{
-        CodePointMapData, CodePointSetData,
-        props::{GeneralCategory, Script, WhiteSpace},
-    };
+// Use Unicode 16 properties, matching the pinned Hugging Face Oniguruma build.
+// Keep the scalar and packed mask tables separate so each retains its hot layout.
+const SCANNER_PROPERTIES: &[(&str, u8)] = &[
+    (r"\p{Lu}", LETTER | UPPER_WORD),
+    (r"\p{Lt}", LETTER | UPPER_WORD),
+    (r"\p{Ll}", LETTER | LOWER_WORD),
+    (r"\p{Lm}", LETTER | UPPER_WORD | LOWER_WORD),
+    (r"\p{Lo}", LETTER | UPPER_WORD | LOWER_WORD),
+    (r"\p{M}", MARK | UPPER_WORD | LOWER_WORD),
+    (r"\p{N}", NUMBER),
+    (r"[\p{P}\p{S}]", PUNCT_OR_SYMBOL),
+    (r"\p{White_Space}", WHITESPACE),
+    (r"\p{sc=Han}", HAN),
+];
 
+fn for_each_property_range(property: &str, mut visit: impl FnMut(std::ops::RangeInclusive<usize>)) {
+    use regex_syntax::hir::{Class, HirKind};
+
+    let hir = regex_syntax::Parser::new()
+        .parse(property)
+        .expect("valid scanner property");
+    let HirKind::Class(Class::Unicode(class)) = hir.kind() else {
+        unreachable!("scanner property must be a Unicode class");
+    };
+    for range in class.ranges() {
+        visit(range.start() as usize..=range.end() as usize);
+    }
+}
+
+fn build_generic_unicode_class_table() -> Box<[u8]> {
     let mut classes = vec![0; 0x110000];
-    for range in CodePointMapData::<GeneralCategory>::new().iter_ranges() {
-        let class = match range.value {
-            GeneralCategory::UppercaseLetter | GeneralCategory::TitlecaseLetter => {
-                LETTER | UPPER_WORD
+    for &(property, flags) in SCANNER_PROPERTIES {
+        for_each_property_range(property, |range| {
+            if flags == HAN {
+                for class in &mut classes[range] {
+                    *class |= HAN;
+                }
+            } else {
+                classes[range].fill(flags);
             }
-            GeneralCategory::LowercaseLetter => LETTER | LOWER_WORD,
-            GeneralCategory::ModifierLetter | GeneralCategory::OtherLetter => {
-                LETTER | UPPER_WORD | LOWER_WORD
-            }
-            GeneralCategory::NonspacingMark
-            | GeneralCategory::SpacingMark
-            | GeneralCategory::EnclosingMark => MARK | UPPER_WORD | LOWER_WORD,
-            GeneralCategory::DecimalNumber
-            | GeneralCategory::LetterNumber
-            | GeneralCategory::OtherNumber => NUMBER,
-            GeneralCategory::DashPunctuation
-            | GeneralCategory::OpenPunctuation
-            | GeneralCategory::ClosePunctuation
-            | GeneralCategory::ConnectorPunctuation
-            | GeneralCategory::InitialPunctuation
-            | GeneralCategory::FinalPunctuation
-            | GeneralCategory::OtherPunctuation
-            | GeneralCategory::MathSymbol
-            | GeneralCategory::CurrencySymbol
-            | GeneralCategory::ModifierSymbol
-            | GeneralCategory::OtherSymbol => PUNCT_OR_SYMBOL,
-            _ => 0,
-        };
-        classes[*range.range.start() as usize..=*range.range.end() as usize].fill(class);
-    }
-    for range in CodePointSetData::new::<WhiteSpace>().iter_ranges() {
-        classes[*range.start() as usize..=*range.end() as usize].fill(WHITESPACE);
-    }
-    for range in CodePointMapData::<Script>::new().iter_ranges_for_value(Script::Han) {
-        for class in &mut classes[*range.start() as usize..=*range.end() as usize] {
-            *class |= HAN;
-        }
+        });
     }
     classes.into_boxed_slice()
 }
@@ -1495,6 +1492,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unicode_properties_match_hugging_face() {
+        use tokenizers::utils::SysRegex;
+
+        let scalars: String = (0..=0x10ffff).filter_map(char::from_u32).collect();
+        for (property, reference) in SCANNER_PROPERTIES
+            .iter()
+            .map(|&(property, _)| {
+                let reference = match property {
+                    r"\p{White_Space}" => r"\s",
+                    r"\p{sc=Han}" => r"\p{Han}",
+                    _ => property,
+                };
+                (property, reference)
+            })
+            .chain([
+                (r"\p{L}", r"\p{L}"),
+                (r"\p{P}", r"\p{P}"),
+                (r"\p{S}", r"\p{S}"),
+            ])
+        {
+            let mut actual = Vec::new();
+            for_each_property_range(property, |range| actual.extend(range));
+            let onig = SysRegex::new(&format!("{reference}+")).unwrap();
+            let expected: Vec<_> = onig
+                .find_iter(&scalars)
+                .flat_map(|(start, end)| scalars[start..end].chars().map(|ch| ch as usize))
+                .collect();
+            assert!(
+                actual == expected,
+                "scanner Unicode property {property} differs from HF"
+            );
+        }
+    }
+
+    #[test]
     fn llama_mask_matches_scalar() {
         fn compare<const CONTRACTIONS: bool, const DIGITS: usize>(input: &str) {
             let mut expected = Vec::new();
@@ -1518,6 +1550,11 @@ mod tests {
             format!("{}HTTPResponse can't 1234567\r\n// tail", "a".repeat(61)),
             format!("{} camelCase  123456789", " ".repeat(63)),
             format!("{}éclair ١٢３", "x".repeat(64)),
+            format!(
+                "{}\u{a7ce}'S[ {}",
+                "x ".repeat(31),
+                "\u{11de0}1 ".repeat(24)
+            ),
             format!("{}\t\u{000b}\u{000c}\r\nword", "z".repeat(127)),
         ] {
             compare::<true, 3>(&input);
@@ -1647,6 +1684,11 @@ mod tests {
             format!("{}'ſ HTTPResponse 1234567", " ".repeat(63)),
             format!("{}東京's\r\nword", "x".repeat(64)),
             format!("{}\u{2003}\u{301}word  \tend", "z".repeat(127)),
+            format!(
+                "{}\u{a7ce}'S[ {}",
+                "x ".repeat(31),
+                "\u{11de0}1 ".repeat(24)
+            ),
         ] {
             compare::<false, 1>(&input);
             compare::<true, 1>(&input);

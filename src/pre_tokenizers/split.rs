@@ -522,6 +522,8 @@ mod tests {
             "\u{216b}\u{b2} numbers\u{85}\u{a0}space\u{2028}line",
             "\u{300}\u{301}\u{302}",
             "汉字𠀀かなカナ mixedHan字word",
+            "\u{a7ce}'S[",
+            "a\u{32ced}b \u{11de0}123 \u{1e6e3}x",
             "\u{3}\u{b}BASKETBALL",
         ];
 
