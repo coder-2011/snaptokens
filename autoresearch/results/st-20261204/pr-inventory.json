@@ -2,7 +2,7 @@
   "source": "https://api.github.com/repos/coder-2011/snaptokens/pulls?state=all&per_page=100",
   "as_of": "2026-12-04",
   "scope": "Original backlog, separate evaluator change and subsequent wave PRs. Entries describe PR state, not the exact SHA on which each measurement ran. No release or holdout promotion.",
-  "main": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+  "main": "53116c28475483c08cfa50270fa2a572adaf10ae",
   "pull_requests": [
     {
       "number": 36,
@@ -280,8 +280,8 @@
       "url": "https://github.com/coder-2011/snaptokens/pull/71",
       "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
       "head": "9696cc3085cb23a1715e7be31e415437f5bb8b89",
-      "merge": null,
-      "status": "open draft"
+      "merge": "53116c28475483c08cfa50270fa2a572adaf10ae",
+      "status": "merged"
     },
     {
       "number": 72,

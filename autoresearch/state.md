@@ -8,8 +8,9 @@ This file is the compact mutable context for the next optimization campaign. Sta
 
 ### December PR campaign: implementation baseline, not a general champion
 
-`main` at the audit is `86dcfea1cf1746e33ed61a4914881dd7a70f3851`
-(merged Waves 1–2). Start a follow-up from a verified current SHA, not from a
+`main` at the audit is `53116c28475483c08cfa50270fa2a572adaf10ae`
+(includes #71, retained for allocation reduction, not a throughput gain). The
+merged Waves 1–2 benchmark still ends at `86dcfea1`. Start a follow-up from a verified current SHA, not from a
 Wave 3 worktree. The [December evidence index](results/st-20261204/README.md)
 separates one-host encode/decode/load measurements, correctness and pending
 gates. The [retention ledger](../log.md#pr-backlog-and-three-optimization-waves--2026-12-04)

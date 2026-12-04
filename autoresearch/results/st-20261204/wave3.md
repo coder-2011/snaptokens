@@ -15,7 +15,7 @@ merge commit. See [paired guards](candidates/README.md) for underlying rows.
 | 06 — cold cache allocation/seed layout | **Reject bundle.** GPT-OSS first-encode RSS increase 4,572 vs 12,016 KiB, but Llama seed backing grew 3,908→5,120 KiB before encode. Snapshot zero-key assumption not enforced. Early release of serialized data repeats E13's failed Apple guard. |
 | 07 — 512×512 rank-ordered grid | **Reject prototype.** Did not build. Nominal table adds 2 MiB/model; JSON and snapshot compact-ID construction differed. No timing or parity result. |
 | 08 — extend dense product grid | **Reject** `787eefb3`: +768 KiB per previously width-256 instance (allocated backing, not measured RSS). Focused differential tests do not clear this guard. Separate stack-only `(rank, position)` minimum was reverted unmeasured. |
-| 09 — retain Python UTF-8 backing; nested via ragged | **Separate.** Draft #71 removes one Rust copy, not Python's backing bytes. 3,660 HF 0.23.3 comparisons; CPython 3.9/3.12/3.14 smoke. Pair batch removed 64 allocations/call. Fresh-process nested-via-ragged guard, 32 rows/16 MiB, instead added 25.8 MiB Qwen and 35.6 MiB T5 with equal digests; reject that change. Eight unpinned A/B pairs/model gave 0.982× on affected APIs versus 1.032× same-binary A/A. No pinned confirmation in this snapshot. |
+| 09 — retain Python UTF-8 backing; nested via ragged | **Merged as allocation reduction.** #71 removes one Rust copy, not Python's backing bytes. 3,660 HF 0.23.3 comparisons; CPython 3.9/3.12/3.14 smoke. Pair batch removed 64 allocations/call. Fresh-process nested-via-ragged guard, 32 rows/16 MiB, instead added 25.8 MiB Qwen and 35.6 MiB T5 with equal digests; reject that change. Eight unpinned A/B pairs/model gave 0.982× on affected APIs versus 1.032× same-binary A/A. Final pinned affected/control aggregates 1.010× / 0.998×, within calibration drift; no throughput claim. |
 | 10 — bypass queue lookup on one byte | **Reject** `0b273523`. Immediate ID is exact, but new dispatch is paid on all flushes. Four models × six novel/warm scalar shapes, matched whole-tokenizer smoke 0.90912×; ByteLevel warm 4/64 KiB about 0.75–0.82×. No full-suite promotion run. |
 | 11 — compiled arena copy | **Isolate** `d8eb2944` from lane 05. Reduced redundant checks in padded copies; require end-to-end decode, long-piece controls and integration checks on same binary, not disassembly alone. |
 | 12 — 4–8 added-token start-byte prefilter | **Draft #70**, exact nibble lookup, bounded vector reads, scalar fallback, stable match order. Targeted scalar/AVX2/AVX-512 and native NEON comparisons separate from the 14-model run on an earlier head. Scan-only corpus at 8 B / 64 KiB: 0.81× / 3.27×. Quiet whole-tokenizer attempt stopped before timing. |
@@ -31,8 +31,8 @@ and [#74](https://github.com/coder-2011/snaptokens/pull/74), are not part of
 #68–71. See [correctness](correctness/README.md) for tested heads and scope.
 
 At this audit cutoff, the residual Gemma gather (04) and decoder-copy (11)
-work, and follow-up timing for #70/#71, had no final quiet decision. Do not
+work, and follow-up timing for #70, had no final quiet decision. Do not
 infer a pass from any partial run. The #72 warm Qwen control also produced
 [zero accepted quartets](correctness/scanner/qwen-final/quartets.jsonl) out
 of 12, so the previously observed warm-time increase is unresolved. The
-five draft source PRs in the inventory are not a combined release candidate.
+four draft source PRs in the inventory are not a combined release candidate.

@@ -23,7 +23,7 @@ for path in root.rglob('*.md'):
         if '://' not in ref and not ref.startswith('#'):
             assert (path.parent / unquote(ref.partition('#')[0])).exists(), (path, ref)
 prs = json.loads((root / 'pr-inventory.json').read_text())['pull_requests']
-assert len([pr for pr in prs if pr['status'] == 'merged']) == 17
+assert len([pr for pr in prs if pr['status'] == 'merged']) == 18
 assert all(re.fullmatch('[a-f0-9]{40}', pr[k]) for pr in prs for k in ('base', 'head'))
 for run in json.loads((root / 'apple/manifest.json').read_text())['runs']:
     data = (root / 'apple' / run['file']).read_bytes()

@@ -1,6 +1,7 @@
 # December tokenizer campaign: evidence index
 
-**Seventeen PRs landed; no Wave 3 performance change was promoted.** On the
+**Seventeen Waves 1–2 PRs landed. Wave 3 #71 then landed at `53116c28`
+for lower Python allocation traffic, not a throughput win.** On the
 four-vCPU Intel host, the merged implementation at `86dcfea1` compared with
 the benchmark baseline `8a6246fd` gave the following separate suite results:
 

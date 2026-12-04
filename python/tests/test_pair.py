@@ -208,6 +208,23 @@ def test_pair_batch_matches_tokenizers(tmp_path) -> None:
         assert our_row.special_tokens_mask == their_row.special_tokens_mask
 
 
+def test_unicode_text_and_pairs_match_tokenizers() -> None:
+    config = _pair_template_config()
+    config["model"]["vocab"].update({"é": 4, "猫": 5, "🙂": 6, "\x00": 7})
+    serialized = json.dumps(config, ensure_ascii=False)
+    native = Tokenizer.from_json_str(serialized)
+    reference = pytest.importorskip("tokenizers").Tokenizer.from_str(serialized)
+    pairs = [("é 猫", "🙂 \x00"), ("", "猫"), ("🙂", "")]
+
+    for (first, second), batch in zip(pairs, native.encode_pair_batch(pairs)):
+        assert native.encode(first).ids == reference.encode(first).ids
+        expected = reference.encode(first, pair=second)
+        for encoded in (native.encode(first, pair=second), batch):
+            assert encoded.ids == expected.ids
+            assert encoded.type_ids == expected.type_ids
+            assert encoded.special_tokens_mask == expected.special_tokens_mask
+
+
 def test_pair_template_survives_st_cache(tmp_path) -> None:
     path = tmp_path / "tokenizer.json"
     path.write_text(json.dumps(_pair_template_config()), encoding="utf-8")
