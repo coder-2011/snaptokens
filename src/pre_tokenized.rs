@@ -140,11 +140,21 @@ impl PreTokenizedString {
     where
         F: Fn(&str, &mut Vec<u32>) -> Result<(), String> + Sync,
     {
+        let mut ids = Vec::new();
+        self.tokenize_into(tokenize_fn, &mut ids)?;
+        Ok(ids)
+    }
+
+    /// Tokenizes every split and appends the resulting IDs into `out`.
+    pub fn tokenize_into<F>(&self, tokenize_fn: F, out: &mut Vec<u32>) -> Result<(), String>
+    where
+        F: Fn(&str, &mut Vec<u32>) -> Result<(), String> + Sync,
+    {
         if self.buffer.len() < PARALLEL_INPUT_BYTES
             || self.splits.len() < PARALLEL_THRESHOLD
             || !INNER_PARALLELISM.with(Cell::get)
         {
-            return self.tokenize_sequential(&tokenize_fn);
+            return self.tokenize_sequential_into(&tokenize_fn, out);
         }
 
         let pool = bpe_pool();
@@ -168,7 +178,7 @@ impl PreTokenizedString {
                 })
                 .collect();
 
-            chunk_results.map(concat_chunks)
+            chunk_results.map(|chunks| append_chunks(chunks, out))
         })
     }
 
@@ -177,13 +187,27 @@ impl PreTokenizedString {
     where
         F: Fn(&str, &[Split], &mut Vec<u32>) -> Result<(), String> + Sync,
     {
+        let mut ids = Vec::new();
+        self.tokenize_batched_into(tokenize_fn, &mut ids)?;
+        Ok(ids)
+    }
+
+    /// Tokenizes every split using a callback that receives a whole split batch,
+    /// appending the resulting IDs into `out`.
+    pub fn tokenize_batched_into<F>(&self, tokenize_fn: F, out: &mut Vec<u32>) -> Result<(), String>
+    where
+        F: Fn(&str, &[Split], &mut Vec<u32>) -> Result<(), String> + Sync,
+    {
         if self.buffer.len() < PARALLEL_INPUT_BYTES
             || self.splits.len() < PARALLEL_THRESHOLD
             || !INNER_PARALLELISM.with(Cell::get)
         {
-            let mut ids = Vec::with_capacity(self.splits.len() * 2);
-            tokenize_fn(&self.buffer, &self.splits, &mut ids)?;
-            return Ok(ids);
+            out.reserve(if out.is_empty() {
+                self.splits.len() * 2
+            } else {
+                self.splits.len()
+            });
+            return tokenize_fn(&self.buffer, &self.splits, out);
         }
 
         let pool = bpe_pool();
@@ -201,7 +225,7 @@ impl PreTokenizedString {
                 })
                 .collect();
 
-            chunk_results.map(concat_chunks)
+            chunk_results.map(|chunks| append_chunks(chunks, out))
         })
     }
 
@@ -246,32 +270,35 @@ impl PreTokenizedString {
         Ok((ids, truncated))
     }
 
-    fn tokenize_sequential<F>(&self, tokenize_fn: &F) -> Result<Vec<u32>, String>
+    fn tokenize_sequential_into<F>(&self, tokenize_fn: &F, out: &mut Vec<u32>) -> Result<(), String>
     where
         F: Fn(&str, &mut Vec<u32>) -> Result<(), String>,
     {
-        let mut ids = Vec::with_capacity(self.splits.len() * 2);
+        out.reserve(if out.is_empty() {
+            self.splits.len() * 2
+        } else {
+            self.splits.len()
+        });
         for split in &self.splits {
             if let Some(id) = split.token_id {
-                ids.push(id);
+                out.push(id);
             } else {
                 let text = self.split_text(split);
                 if !text.is_empty() {
-                    tokenize_fn(text, &mut ids)?;
+                    tokenize_fn(text, out)?;
                 }
             }
         }
-        Ok(ids)
+        Ok(())
     }
 }
 
-fn concat_chunks(chunks: Vec<Vec<u32>>) -> Vec<u32> {
+fn append_chunks(chunks: Vec<Vec<u32>>, out: &mut Vec<u32>) {
     let total = chunks.iter().map(Vec::len).sum();
-    let mut ids = Vec::with_capacity(total);
+    out.reserve(total);
     for chunk in chunks {
-        ids.extend(chunk);
+        out.extend_from_slice(&chunk);
     }
-    ids
 }
 
 #[cfg(test)]
@@ -501,5 +528,110 @@ mod tests {
                 (vec![], false)
             );
         }
+    }
+
+    #[test]
+    fn tokenize_into_and_batched_into_append_serial_and_parallel() {
+        let small = PreTokenizedString::new(
+            "abXcd".into(),
+            vec![
+                Split {
+                    range: 0..2,
+                    token_id: None,
+                },
+                Split {
+                    range: 2..3,
+                    token_id: Some(77),
+                },
+                Split {
+                    range: 3..5,
+                    token_id: None,
+                },
+            ],
+        );
+        let mut out = vec![999];
+        small
+            .tokenize_into(
+                |text, ids| {
+                    ids.extend(text.bytes().map(u32::from));
+                    Ok(())
+                },
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(
+            out,
+            vec![999, b'a' as u32, b'b' as u32, 77, b'c' as u32, b'd' as u32]
+        );
+
+        let mut batched_out = vec![888];
+        small
+            .tokenize_batched_into(
+                |buf, splits, ids| {
+                    for split in splits {
+                        if let Some(id) = split.token_id {
+                            ids.push(id);
+                        } else {
+                            ids.extend(buf[split.range.clone()].bytes().map(u32::from));
+                        }
+                    }
+                    Ok(())
+                },
+                &mut batched_out,
+            )
+            .unwrap();
+        assert_eq!(
+            batched_out,
+            vec![888, b'a' as u32, b'b' as u32, 77, b'c' as u32, b'd' as u32]
+        );
+
+        // Large input crosses PARALLEL_INPUT_BYTES and PARALLEL_THRESHOLD.
+        let chunk = "abcd";
+        let repeat = (PARALLEL_INPUT_BYTES / chunk.len()) + 32;
+        let buffer = chunk.repeat(repeat);
+        let splits: Vec<Split> = (0..repeat)
+            .map(|i| Split {
+                range: i * 4..i * 4 + 4,
+                token_id: None,
+            })
+            .collect();
+        let large = PreTokenizedString::new(buffer.clone(), splits);
+        let expected_body: Vec<u32> = buffer.bytes().map(u32::from).collect();
+
+        let mut par_out = vec![123];
+        large
+            .tokenize_into(
+                |text, ids| {
+                    ids.extend(text.bytes().map(u32::from));
+                    Ok(())
+                },
+                &mut par_out,
+            )
+            .unwrap();
+        assert_eq!(par_out[0], 123);
+        assert_eq!(&par_out[1..], expected_body.as_slice());
+
+        let mut par_batched_out = vec![456];
+        large
+            .tokenize_batched_into(
+                |buf, splits, ids| {
+                    for split in splits {
+                        ids.extend(buf[split.range.clone()].bytes().map(u32::from));
+                    }
+                    Ok(())
+                },
+                &mut par_batched_out,
+            )
+            .unwrap();
+        assert_eq!(par_batched_out[0], 456);
+        assert_eq!(&par_batched_out[1..], expected_body.as_slice());
+
+        let mut err_out = vec![1];
+        assert_eq!(
+            small
+                .tokenize_into(|_, _| Err("boom".into()), &mut err_out)
+                .unwrap_err(),
+            "boom"
+        );
     }
 }
