@@ -1,0 +1,22 @@
+build_group,target,executions,seconds,completion_line,binary_sha256
+original,fuzz_encode,342,46,Done 342 runs in 46 second(s),
+original,fuzz_decode,83248,46,Done 83248 runs in 46 second(s),
+original,fuzz_roundtrip,4417,46,Done 4417 runs in 46 second(s),
+original,fuzz_unigram,554,46,Done 554 runs in 46 second(s),
+original,fuzz_st,8396,46,Done 8396 runs in 46 second(s),
+original,fuzz_json_parse,985,46,Done 985 runs in 46 second(s),
+path-only,fuzz_encode,100,14,Done 100 runs in 14 second(s),
+path-only,fuzz_encode,283,47,Done 283 runs in 47 second(s),
+path-only,fuzz_decode,120000,118,Done 120000 runs in 118 second(s),
+experimental,fuzz_decode_stream,58219,61,Done 58219 runs in 61 second(s),
+experimental,fuzz_st,4598,61,Done 4598 runs in 61 second(s),
+experimental,fuzz_st_structural,4479,61,Done 4479 runs in 61 second(s),
+experimental,fuzz_st_structural,2147,46,Done 2147 runs in 46 second(s),
+experimental,fuzz_st,18,50,Done 18 runs in 50 second(s),
+experimental,fuzz_simd_and_lanes,338,61,Done 338 runs in 61 second(s),
+hashed-follow-up,fuzz_encode,100,0,Done 100 runs in 0 second(s),fa6eacc1deb4dcf295404d9a207d9dd4bf7caea7f510ae23a522c7ba1bb87011
+hashed-follow-up,fuzz_encode,10000,67,Done 10000 runs in 67 second(s),fa6eacc1deb4dcf295404d9a207d9dd4bf7caea7f510ae23a522c7ba1bb87011
+hashed-follow-up,fuzz_roundtrip,100,0,Done 100 runs in 0 second(s),b77dd13f315a7dd0b57bc5ccc5007669aed574f939f41b8e792a545c52c32f40
+hashed-follow-up,fuzz_roundtrip,10000,9,Done 10000 runs in 9 second(s),b77dd13f315a7dd0b57bc5ccc5007669aed574f939f41b8e792a545c52c32f40
+hashed-follow-up,fuzz_unigram,100,1,Done 100 runs in 1 second(s),89965208e03484b1a1223512f84f33a831caafaf638d80ade34ee845741dd7ab
+hashed-follow-up,fuzz_unigram,10000,265,Done 10000 runs in 265 second(s),89965208e03484b1a1223512f84f33a831caafaf638d80ade34ee845741dd7ab

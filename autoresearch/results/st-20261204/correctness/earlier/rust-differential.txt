@@ -1,0 +1,13 @@
+RESULT model=deepseek-r1 seed=11 cases=126730 mismatches=0 secs=1597.0
+RESULT model=deepseek-v3-2 seed=11 cases=147838 mismatches=0 secs=1606.4
+RESULT model=gemma-3 seed=11 cases=345618 mismatches=0 secs=1447.1
+RESULT model=glm-4-7 seed=11 cases=116965 mismatches=10 secs=1574.2
+RESULT model=gpt-oss seed=11 cases=117308 mismatches=12 secs=1363.3
+RESULT model=llama-3 seed=11 cases=124536 mismatches=12 secs=422.2
+RESULT model=minimax-m2-1 seed=11 cases=116258 mismatches=0 secs=527.0
+RESULT model=mistral-nemo seed=11 cases=135332 mismatches=0 secs=331.7
+RESULT model=nemotron-3 seed=11 cases=134167 mismatches=0 secs=411.1
+RESULT model=phi-4-mini seed=11 cases=101614 mismatches=0 secs=567.4
+RESULT model=qwen-2-5 seed=11 cases=101305 mismatches=0 secs=449.1
+RESULT model=qwen-3 seed=11 cases=115186 mismatches=10 secs=444.9
+RESULT model=t5-base seed=11 cases=116727 mismatches=0 secs=333.8

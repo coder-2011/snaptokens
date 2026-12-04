@@ -1,0 +1,18 @@
+qwen-3 454789 keys
+H0 seeds 88248/149466 collisions 40.9578% avg_probe 0.685 hit first 92.364% hot 96.596% hash 2.681 ns/pc [0]
+H1 seeds 88856/149466 collisions 40.5510% avg_probe 0.680 hit first 92.665% hot 96.972% hash 2.439 ns/pc [0]
+H2 seeds 89066/149466 collisions 40.4105% avg_probe 0.670 hit first 92.677% hot 97.017% hash 2.506 ns/pc [0]
+H3 seeds 89816/149466 collisions 39.9087% avg_probe 0.632 hit first 92.716% hot 97.018% hash 2.396 ns/pc [0]
+H4 seeds 88969/149466 collisions 40.4754% avg_probe 0.682 hit first 92.526% hot 96.813% hash 9.253 ns/pc [0]
+gpt-2 467052 keys
+H0 seeds 41057/50127 collisions 18.0940% avg_probe 0.132 hit first 93.214% hot 96.753% hash 2.654 ns/pc [0]
+H1 seeds 41728/50127 collisions 16.7554% avg_probe 0.117 hit first 93.539% hot 97.180% hash 2.492 ns/pc [0]
+H2 seeds 41807/50127 collisions 16.5978% avg_probe 0.115 hit first 93.522% hot 97.154% hash 2.494 ns/pc [0]
+H3 seeds 41766/50127 collisions 16.6796% avg_probe 0.116 hit first 93.560% hot 97.174% hash 2.343 ns/pc [0]
+H4 seeds 41194/50127 collisions 17.8207% avg_probe 0.139 hit first 93.339% hot 96.954% hash 9.230 ns/pc [0]
+gpt-oss 431919 keys
+H0 seeds 98942/194516 collisions 49.1343% avg_probe 1.630 hit first 91.430% hot 96.199% hash 2.581 ns/pc [0]
+H1 seeds 101075/194516 collisions 48.0377% avg_probe 1.411 hit first 91.729% hot 96.591% hash 2.442 ns/pc [0]
+H2 seeds 101418/194516 collisions 47.8614% avg_probe 1.425 hit first 91.736% hot 96.637% hash 2.472 ns/pc [0]
+H3 seeds 101639/194516 collisions 47.7477% avg_probe 1.410 hit first 91.765% hot 96.624% hash 2.416 ns/pc [0]
+H4 seeds 100868/194516 collisions 48.1441% avg_probe 1.501 hit first 91.580% hot 96.433% hash 9.359 ns/pc [0]

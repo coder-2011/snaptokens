@@ -1,0 +1,40 @@
+00000000003f8b80 0000000000000104 t <snaptokens::pre_tokenizers::byte_level::ByteLevel>::stream_fused::<snaptokens::models::bpe::EncodeStream>
+000000000038b930 000000000000006e t <std::sys::thread_local::native::lazy::Storage<core::cell::RefCell<snaptokens::models::bpe::MergeScratch>, ()>>::get_or_init_slow::<sn
+000000000038a250 0000000000000061 t <std::sys::thread_local::native::lazy::Storage<core::cell::RefCell<snaptokens::models::bpe::EncodedMergeScratch>, ()>>::get_or_init_sl
+00000000003d04e0 0000000000000123 t <std::sys::thread_local::native::lazy::Storage<core::cell::RefCell<snaptokens::models::bpe::FlatCache>, ()>>::get_or_init_slow::<snapt
+00000000001b02d0 0000000000000123 t <std::sys::thread_local::native::lazy::Storage<core::cell::RefCell<snaptokens::models::bpe::FlatCache>, ()>>::get_or_init_slow::<snapt
+00000000003f8540 0000000000000123 t <std::sys::thread_local::native::lazy::Storage<core::cell::RefCell<snaptokens::models::bpe::FlatCache>, ()>>::get_or_init_slow::<snapt
+00000000001b0400 0000000000000123 t <std::sys::thread_local::native::lazy::Storage<core::cell::RefCell<snaptokens::models::bpe::FlatCache>, ()>>::get_or_init_slow::<snapt
+00000000003cf4b0 0000000000000849 t <std::thread::local::LocalKey<core::cell::RefCell<snaptokens::models::bpe::FlatCache>>>::with::<<snaptokens::models::bpe::Bpe>::append
+00000000003d0120 00000000000003b1 t <std::thread::local::LocalKey<core::cell::RefCell<snaptokens::models::bpe::FlatCache>>>::with::<<snaptokens::models::bpe::Bpe>::append
+00000000003cfd00 0000000000000412 t <std::thread::local::LocalKey<core::cell::RefCell<snaptokens::models::bpe::FlatCache>>>::with::<<snaptokens::models::bpe::Bpe>::append
+000000000047f790 00000000000000b8 t <rayon_core::registry::Registry>::in_worker_cold::<<rayon_core::thread_pool::ThreadPool>::install<<snaptokens::models::bpe::VocabLooku
+00000000004805d0 00000000000000fe t <rayon_core::registry::Registry>::in_worker_cold::<rayon_core::join::join_context<rayon::iter::plumbing::bridge_producer_consumer::hel
+000000000047fd30 00000000000000c7 t <rayon_core::registry::Registry>::in_worker_cross::<<rayon_core::thread_pool::ThreadPool>::install<<snaptokens::models::bpe::VocabLook
+00000000004806d0 000000000000011c t <rayon_core::registry::Registry>::in_worker_cross::<rayon_core::join::join_context<rayon::iter::plumbing::bridge_producer_consumer::he
+000000000037a470 00000000000004ad t <hashbrown::raw::RawTable<(alloc::boxed::Box<str>, (u32, u16))>>::reserve_rehash::<hashbrown::map::make_hasher<alloc::boxed::Box<str>,
+000000000037ab70 00000000000004c5 t <hashbrown::raw::RawTable<(alloc::string::String, alloc::vec::Vec<u32>)>>::reserve_rehash::<hashbrown::map::make_hasher<alloc::string:
+000000000047e140 0000000000000a74 t <snaptokens::models::bpe::ExactTokenTrie>::validate_with::<<snaptokens::models::bpe::snapshot::NativeBpeTables>::into_model::{closure#
+00000000003f9920 0000000000002cfb t <snaptokens::pre_tokenizers::FusedSplits>::for_each_piece::<<snaptokens::pre_tokenizers::FusedSplits>::stream_into<snaptokens::models:
+00000000001b7000 0000000000000595 t <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids_with_cache::<<snaptokens::Tokenizer>::encode_fused_byte_level_chunk<&str>::{clo
+00000000001b75a0 0000000000003c47 t <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids_with_cache::<<snaptokens::Tokenizer>::encode_fused_split_ragged<&str>::{closure
+00000000001bb1f0 00000000000004d8 t <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids_with_cache::<<snaptokens::Tokenizer>::try_encode_fused_replaced_ragged<&str>::{
+00000000003f8e20 00000000000006cc t <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids_with_cache::<<snaptokens::Tokenizer>::encode_fused_split_into::{closure#0}>
+00000000003f94f0 0000000000000429 t <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids_with_cache::<<snaptokens::Tokenizer>::encode_fused_split_into::{closure#2}>
+00000000004084a0 0000000000000247 t <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids_with_cache::<<snaptokens::Tokenizer>::try_encode_fused_replaced::{closure#1}>
+00000000003f8940 0000000000000231 t <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids_with_cache::<<snaptokens::Tokenizer>::encode_fused_byte_level_into::{closure#0}
+000000000038a340 000000000000031f t core::ptr::drop_glue::<dary_heap::RebuildOnDrop<core::cmp::Reverse<snaptokens::models::bpe::MergeEntry>, 4>>
+000000000047f330 000000000000015f t core::ptr::drop_glue::<rayon_core::ThreadPoolBuilder<rayon_core::registry::CustomSpawn<<rayon_core::ThreadPoolBuilder>::build_scoped<<
+00000000003d0a10 000000000000022d t core::ptr::drop_glue::<core::cell::RefCell<snaptokens::models::bpe::FlatCache>>
+00000000001be7a0 000000000000022d t core::ptr::drop_glue::<core::cell::RefCell<snaptokens::models::bpe::FlatCache>>
+00000000004757f0 0000000000000036 t core::ptr::drop_glue::<core::option::Option<snaptokens::models::bpe::ExactTokenTrie>>
+00000000004810d0 0000000000000056 t core::ptr::drop_glue::<rayon_core::job::StackJob<rayon_core::latch::LatchRef<rayon_core::latch::LockLatch>, <rayon_core::registry::Reg
+0000000000480c40 000000000000005f t core::ptr::drop_glue::<rayon_core::job::StackJob<rayon_core::latch::LatchRef<rayon_core::latch::LockLatch>, <rayon_core::registry::Reg
+0000000000480180 0000000000000056 t core::ptr::drop_glue::<rayon_core::job::StackJob<rayon_core::latch::SpinLatch, <rayon_core::registry::Registry>::in_worker_cross<<rayo
+0000000000480a20 000000000000005f t core::ptr::drop_glue::<rayon_core::job::StackJob<rayon_core::latch::SpinLatch, <rayon_core::registry::Registry>::in_worker_cross<rayon
+0000000000480ea0 0000000000000056 t core::ptr::drop_glue::<rayon_core::job::StackJob<rayon_core::latch::SpinLatch, rayon_core::join::join_context::call_b<core::option::Op
+000000000038b9a0 00000000000001ae t core::ptr::drop_glue::<alloc::collections::binary_heap::RebuildOnDrop<core::cmp::Reverse<snaptokens::models::bpe::MergeEntry>>>
+000000000038bb50 000000000000005c t core::ptr::drop_glue::<alloc::vec::drain::Drain<core::cmp::Reverse<snaptokens::models::bpe::MergeEntry>>>
+000000000038c470 000000000000004e t core::ptr::drop_glue::<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<std::collections::hash::map::HashMap<alloc:
+00000000003d0c40 0000000000000065 t core::ptr::drop_glue::<snaptokens::models::bpe::huge_page_buf::HugePageBuf<snaptokens::models::bpe::ProbedCacheSlot>>
+00000000001c18a0 0000000000000062 t core::ptr::drop_glue::<snaptokens::models::bpe::huge_page_buf::HugePageBuf<snaptokens::models::bpe::ProbedCacheSlot>>

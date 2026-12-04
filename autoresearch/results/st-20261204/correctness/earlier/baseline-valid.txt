@@ -1,0 +1,15 @@
+deepseek-r1 cumulative=160
+deepseek-v3-2 cumulative=320
+gemma-3 cumulative=480
+glm-4-7 cumulative=640
+gpt-2 cumulative=800
+gpt-oss cumulative=960
+llama-3 cumulative=1120
+minimax-m2-1 cumulative=1280
+mistral-nemo cumulative=1440
+nemotron-3 cumulative=1600
+phi-4-mini cumulative=1760
+qwen-2-5 cumulative=1920
+qwen-3 cumulative=2080
+t5-base cumulative=2240
+models=14 hf=0.22.2 cases=2240 encode_mismatches=18

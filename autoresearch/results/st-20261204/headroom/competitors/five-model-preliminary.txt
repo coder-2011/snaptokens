@@ -1,0 +1,116 @@
+
+==================== GPT-OSS (snaptokens 86dcfea1 vs gigatoken 0.11 vs fastokens 0.3.7 vs HF 1.0rc5) ====================
+  [gigatoken unsupported on gpt-oss: Failed to parse tokenizer JSON: Invalid JSON value at line 1 column 1
+
+	[path redacted]
+	^.......
+
+
+Location:
+    src/load_tokenizer/hf.rs:250:44]
+  Workload                |   snaptok |   gigatok |    fastok |    HF 1.0 | vs best rival
+  --------------------------------------------------------------------------------------
+  encode 1x140B (novel)   |     4.0us |       n/a |     7.9us |     8.9us |    1.97x WIN
+  encode 1x4KiB (novel)   |    89.5us |       n/a |    63.6us |    97.9us |    0.71x LOSE
+  encode 1x64KiB (novel)  |  1221.3us |       n/a |   612.2us |  1366.6us |    0.50x LOSE
+  encode 1x1MiB (novel)   |  8325.9us |       n/a | 10928.5us | 19862.4us |    1.31x WIN
+  batch 32x140B           |    27.5us |       n/a |    40.5us |    53.6us |    1.47x WIN
+  batch 32x512tok         |   287.3us |       n/a |   232.3us |   333.8us |    0.81x LOSE
+  flat  32x512tok         |   217.6us |       n/a |   154.5us |   302.6us |    0.71x LOSE
+  flat  512x140B          |   317.1us |       n/a |   377.0us |   797.0us |    1.19x WIN
+  decode 64x8             |    14.1us |       n/a |    77.4us |    35.9us |    2.55x WIN
+  decode 32x1k            |   424.3us |       n/a |  5883.0us |  1041.5us |    2.45x WIN
+  decode 1x250k (1MiB)    |  4804.8us |       n/a | 56571.3us | 11205.1us |    2.33x WIN
+
+==================== QWEN-3 (snaptokens 86dcfea1 vs gigatoken 0.11 vs fastokens 0.3.7 vs HF 1.0rc5) ====================
+  [gigatoken unsupported on qwen-3: Failed to parse tokenizer JSON: Invalid JSON value at line 1 column 1
+
+	[path redacted]
+	^.......
+
+
+Location:
+    src/load_tokenizer/hf.rs:250:44]
+  Workload                |   snaptok |   gigatok |    fastok |    HF 1.0 | vs best rival
+  --------------------------------------------------------------------------------------
+  encode 1x140B (novel)   |     5.3us |       n/a |     5.3us |     7.6us |    1.00x TIE
+  encode 1x4KiB (novel)   |   104.2us |       n/a |    54.7us |    92.7us |    0.53x LOSE
+  encode 1x64KiB (novel)  |  1175.7us |       n/a |   688.9us |  1402.0us |    0.59x LOSE
+  encode 1x1MiB (novel)   |  6901.9us |       n/a | 10630.0us | 40455.1us |    1.54x WIN
+  batch 32x140B           |    28.9us |       n/a |    42.0us |    39.2us |    1.36x WIN
+  batch 32x512tok         |   247.7us |       n/a |   240.4us |   335.5us |    0.97x TIE
+  flat  32x512tok         |   233.6us |       n/a |   162.7us |   306.2us |    0.70x LOSE
+  flat  512x140B          |   329.8us |       n/a |   382.7us |   740.1us |    1.16x WIN
+  decode 64x8             |    14.1us |       n/a |    77.8us |    35.9us |    2.55x WIN
+  decode 32x1k            |   437.3us |       n/a |  5907.4us |  1044.8us |    2.39x WIN
+  decode 1x250k (1MiB)    |  4349.4us |       n/a | 60616.4us | 10938.7us |    2.52x WIN
+
+==================== DEEPSEEK-V3-2 (snaptokens 86dcfea1 vs gigatoken 0.11 vs fastokens 0.3.7 vs HF 1.0rc5) ====================
+  [gigatoken unsupported on deepseek-v3-2: Failed to parse tokenizer JSON: Invalid JSON value at line 1 column 1
+
+	[path redacted]
+	^.......
+
+
+Location:
+    src/load_tokenizer/hf.rs:250:44]
+  Workload                |   snaptok |   gigatok |    fastok |    HF 1.0 | vs best rival
+  --------------------------------------------------------------------------------------
+  encode 1x140B (novel)   |     4.6us |       n/a |     4.5us |     6.9us |    0.98x TIE
+  encode 1x4KiB (novel)   |    98.3us |       n/a |    47.6us |    85.2us |    0.48x LOSE
+  encode 1x64KiB (novel)  |   977.0us |       n/a |   555.6us |  1346.4us |    0.57x LOSE
+  encode 1x1MiB (novel)   |  6197.2us |       n/a |  8784.2us | 18862.1us |    1.42x WIN
+  batch 32x140B           |    26.3us |       n/a |    39.6us |    40.4us |    1.50x WIN
+  batch 32x512tok         |   239.0us |       n/a |   195.1us |   324.9us |    0.82x LOSE
+  flat  32x512tok         |   202.6us |       n/a |   148.2us |   339.0us |    0.73x LOSE
+  flat  512x140B          |   323.4us |       n/a |   365.5us |   675.6us |    1.13x WIN
+  decode 64x8             |    14.1us |       n/a |    81.1us |    39.3us |    2.78x WIN
+  decode 32x1k            |   433.2us |       n/a |  5554.2us |  1295.2us |    2.99x WIN
+  decode 1x250k (1MiB)    |  4262.6us |       n/a | 52701.7us | 13057.4us |    3.06x WIN
+
+==================== GEMMA-3 (snaptokens 86dcfea1 vs gigatoken 0.11 vs fastokens 0.3.7 vs HF 1.0rc5) ====================
+  [gigatoken unsupported on gemma-3: Failed to parse tokenizer JSON: Invalid JSON value at line 1 column 1
+
+	[path redacted]
+	^.......
+
+
+Location:
+    src/load_tokenizer/hf.rs:250:44]
+  Workload                |   snaptok |   gigatok |    fastok |    HF 1.0 | vs best rival
+  --------------------------------------------------------------------------------------
+  encode 1x140B (novel)   |     5.3us |       n/a |    16.4us |    24.2us |    3.08x WIN
+  encode 1x4KiB (novel)   |   189.7us |       n/a |   220.7us |   596.4us |    1.16x WIN
+  encode 1x64KiB (novel)  |  2246.0us |       n/a |  2211.0us |  4001.7us |    0.98x TIE
+  encode 1x1MiB (novel)   | 14104.3us |       n/a | 23990.9us | 58703.2us |    1.70x WIN
+  batch 32x140B           |   331.5us |       n/a |    70.9us |    65.0us |    0.20x LOSE
+  batch 32x512tok         |   368.0us |       n/a |   460.8us |  1515.0us |    1.25x WIN
+  flat  32x512tok         |   347.2us |       n/a |   413.3us |  1065.8us |    1.19x WIN
+  flat  512x140B          |   472.5us |       n/a |   697.6us |  1402.2us |    1.48x WIN
+  decode 64x8             |    22.6us |       n/a |   125.7us |   140.2us |    5.56x WIN
+  decode 32x1k            |   438.9us |       n/a |  8672.0us | 10220.4us |   19.76x WIN
+  decode 1x250k (1MiB)    |  4931.9us |       n/a | 99586.9us | 119670.6us |   20.19x WIN
+
+==================== T5-BASE (snaptokens 86dcfea1 vs gigatoken 0.11 vs fastokens 0.3.7 vs HF 1.0rc5) ====================
+  [gigatoken unsupported on t5-base: Failed to parse tokenizer JSON: Invalid JSON value at line 1 column 1
+
+	[path redacted]
+	^.......
+
+
+Location:
+    src/load_tokenizer/hf.rs:250:44]
+  [fastokens unsupported on t5-base: normalizer error: unsupported normalizer type: Precompiled]
+  Workload                |   snaptok |   gigatok |    fastok |    HF 1.0 | vs best rival
+  --------------------------------------------------------------------------------------
+  encode 1x140B (novel)   |    11.2us |       n/a |       n/a |    44.9us |    4.03x WIN
+  encode 1x4KiB (novel)   |   193.0us |       n/a |       n/a |   932.6us |    4.83x WIN
+  encode 1x64KiB (novel)  |  1312.1us |       n/a |       n/a | 11528.9us |    8.79x WIN
+  encode 1x1MiB (novel)   | 18541.9us |       n/a |       n/a | 186660.2us |   10.07x WIN
+  batch 32x140B           |   234.4us |       n/a |       n/a |   315.3us |    1.34x WIN
+  batch 32x512tok         |  1389.1us |       n/a |       n/a |  2756.2us |    1.98x WIN
+  flat  32x512tok         |  1390.5us |       n/a |       n/a |  2687.2us |    1.93x WIN
+  flat  512x140B          |  1845.4us |       n/a |       n/a |  3720.8us |    2.02x WIN
+  decode 64x8             |    15.2us |       n/a |       n/a |    89.5us |    5.90x WIN
+  decode 32x1k            |   374.9us |       n/a |       n/a | 11183.9us |   29.83x WIN
+  decode 1x250k (1MiB)    |  4251.8us |       n/a |       n/a | 86640.6us |   20.38x WIN

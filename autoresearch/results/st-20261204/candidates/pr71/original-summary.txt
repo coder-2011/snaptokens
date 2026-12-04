@@ -1,0 +1,34 @@
+=== rss ===
+qwen-3    str64K             [138300, 138616] -> [138120, 138556] KiB, paired deltas [-180, -60]
+qwen-3    pair64K            [138584, 138144] -> [138000, 138196] KiB, paired deltas [-584, 52]
+qwen-3    pairbatch_long     [150384, 150340] -> [150688, 150528] KiB, paired deltas [304, 188]
+qwen-3    json_load          [138760, 138336] -> [138808, 138564] KiB, paired deltas [48, 228]
+qwen-3    nested_control     [142324, 142216] -> [142300, 142128] KiB, paired deltas [-24, -88]
+t5-base   str64K             [72080, 71912] -> [70096, 70348] KiB, paired deltas [-1984, -1564]
+t5-base   pair64K            [65700, 65680] -> [65536, 65916] KiB, paired deltas [-164, 236]
+t5-base   pairbatch_long     [78336, 78308] -> [78624, 78892] KiB, paired deltas [288, 584]
+t5-base   json_load          [55288, 55568] -> [55672, 55436] KiB, paired deltas [384, -132]
+t5-base   nested_control     [64268, 64108] -> [63932, 64180] KiB, paired deltas [-336, 72]
+=== timing ===
+qwen-3    str128             n=8 0.9638x [0.7819,1.0628] cpu 0.9657x wall/cpu 1.01/1.01 med; 1.11 max
+qwen-3    str64K             n=8 0.9457x [0.9053,1.0431] cpu 0.9457x wall/cpu 1.00/1.00 med; 1.01 max
+qwen-3    pair128            n=8 0.9992x [0.9567,1.3706] cpu 0.9963x wall/cpu 1.00/1.00 med; 1.01 max
+qwen-3    pair64K            n=8 0.9342x [0.8685,1.1623] cpu 0.9350x wall/cpu 1.00/1.00 med; 1.30 max
+qwen-3    pairbatch_short    n=8 1.0421x [0.6833,1.1128] cpu 1.0815x wall/cpu 0.86/0.86 med; 2.24 max
+qwen-3    pairbatch_long     n=8 0.9448x [0.8122,1.1552] cpu 0.9453x wall/cpu 0.98/0.98 med; 2.45 max
+qwen-3    json_load          n=8 0.9574x [0.8444,1.0631] cpu 0.9789x wall/cpu 1.00/1.00 med; 1.15 max
+qwen-3    nested_control     n=8 1.1153x [0.9795,1.3417] cpu 1.0983x wall/cpu 0.94/0.92 med; 1.11 max
+qwen-3    flat_control       n=8 1.0063x [0.7063,1.4862] cpu 1.0050x wall/cpu 1.00/1.00 med; 1.01 max
+qwen-3    decode_control     n=8 1.0370x [0.8746,1.3884] cpu 1.0366x wall/cpu 1.00/1.00 med; 1.14 max
+t5-base   str128             n=8 0.9961x [0.9716,1.0312] cpu 0.9962x wall/cpu 1.00/1.00 med; 1.00 max
+t5-base   str64K             n=8 0.9584x [0.9216,1.0092] cpu 0.9609x wall/cpu 0.29/0.37 med; 0.47 max
+t5-base   pair128            n=8 1.0117x [0.9786,1.0777] cpu 1.0140x wall/cpu 0.99/1.00 med; 1.01 max
+t5-base   pair64K            n=8 0.9804x [0.9113,1.0377] cpu 0.9795x wall/cpu 0.49/0.50 med; 0.55 max
+t5-base   pairbatch_short    n=8 1.0378x [0.9604,1.1006] cpu 1.0336x wall/cpu 0.97/0.96 med; 0.98 max
+t5-base   pairbatch_long     n=8 0.9854x [0.9592,1.0272] cpu 0.9857x wall/cpu 1.00/1.00 med; 1.01 max
+t5-base   json_load          n=8 1.0009x [0.9777,1.0134] cpu 1.0009x wall/cpu 1.00/1.00 med; 1.00 max
+t5-base   nested_control     n=8 1.0221x [0.9520,1.0538] cpu 1.0189x wall/cpu 0.97/0.97 med; 0.98 max
+t5-base   flat_control       n=8 1.0176x [1.0085,1.0342] cpu 1.0179x wall/cpu 1.00/1.00 med; 1.00 max
+t5-base   decode_control     n=8 1.0312x [1.0111,1.0421] cpu 1.0307x wall/cpu 1.00/1.00 med; 1.00 max
+affected APIs 0.9821688936220373 x
+unaffected controls 1.0376368456866734 x

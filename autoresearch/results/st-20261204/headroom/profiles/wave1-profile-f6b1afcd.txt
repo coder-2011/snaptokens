@@ -1,0 +1,379 @@
+=== PROFILE: qwen-3:load_st (18 iters, 33.94 ms/iter, 2260.2 allocs/iter, 43632.4 KiB/iter, 508 samples) ===
+   34.4%  ( 175)  <snaptokens::models::bpe::PackedVocabulary>::from_parts
+   32.5%  ( 165)  snaptokens::models::bpe::fx_hash_bytes
+    8.5%  (  43)  <alloc::vec::Vec<u32> as bincode::de::Decode<()>>::decode::<bincode::de::decoder::DecoderImpl<bincode::de::read::SliceReader, bincode::config::Configuration<bincode::config::LittleEndian, bincode::config::Fixint, bincode::config::Limit<536870912>>, ()>>
+    8.5%  (  43)  <unknown>
+    5.5%  (  28)  <alloc::vec::Vec<u64> as bincode::de::Decode<()>>::decode::<bincode::de::decoder::DecoderImpl<bincode::de::read::SliceReader, bincode::config::Configuration<bincode::config::LittleEndian, bincode::config::Fixint, bincode::config::Limit<536870912>>, ()>>
+    2.8%  (  14)  <alloc::vec::Vec<(u32, u32)> as bincode::de::Decode<()>>::decode::<bincode::de::decoder::DecoderImpl<bincode::de::read::SliceReader, bincode::config::Configuration<bincode::config::LittleEndian, bincode::config::Fixint, bincode::config::Limit<536870912>>, ()>>
+    2.6%  (  13)  <snaptokens::models::bpe::MergeShortcuts>::insert
+    1.8%  (   9)  <snaptokens::models::bpe::PackedVocabulary>::len_at
+    1.6%  (   8)  <snaptokens::models::bpe::snapshot::NativeBpeTables>::into_model::{closure#3}
+    0.4%  (   2)  <snaptokens::models::bpe::snapshot::NativeBpeTables>::into_model::{closure#1}
+
+=== PROFILE: gemma-3:load_st (8 iters, 78.18 ms/iter, 26128.6 allocs/iter, 84839.9 KiB/iter, 526 samples) ===
+   23.0%  ( 121)  snaptokens::models::bpe::record_bmp_char
+   23.0%  ( 121)  <snaptokens::models::bpe::PackedVocabulary>::bytes_at
+   16.5%  (  87)  <bincode::de::read::SliceReader as bincode::de::read::Reader>::read
+   10.8%  (  57)  <snaptokens::models::bpe::PackedVocabulary>::from_parts
+    9.1%  (  48)  <unknown>
+    3.0%  (  16)  <snaptokens::models::bpe::MergeShortcuts>::insert
+    3.0%  (  16)  <usize as core::slice::index::SliceIndex<[daachorse::build_helper::ListItem]>>::index
+    2.7%  (  14)  <snaptokens::added_tokens::AddedTokens>::from_configs_with_normalizer
+    1.9%  (  10)  serde_json::read::as_str::<serde_json::read::SliceRead>
+    1.9%  (  10)  <snaptokens::models::bpe::PackedVocabulary>::len_at
+
+=== PROFILE: t5-base:load_st (10 iters, 64.76 ms/iter, 124008.9 allocs/iter, 30916.5 KiB/iter, 547 samples) ===
+   54.3%  ( 297)  <snaptokens::models::unigram::Unigram>::from_parts
+   29.3%  ( 160)  <daachorse::bytewise::builder::DoubleArrayAhoCorasickBuilder>::find_base
+    3.7%  (  20)  <daachorse::nfa_builder::NfaBuilder<u8, u32>>::add
+    3.5%  (  19)  <core::cell::RefCell<daachorse::nfa_builder::NfaBuilderState<u8, u32>>>::try_borrow
+    2.9%  (  16)  core::ptr::drop_glue::<core::cell::RefCell<daachorse::nfa_builder::NfaBuilderState<u8, u32>>>
+    1.5%  (   8)  core::ptr::drop_glue::<snaptokens::models::unigram::Unigram>
+    1.1%  (   6)  <alloc::string::String as bincode::de::Decode<()>>::decode::<bincode::de::decoder::DecoderImpl<bincode::de::read::SliceReader, bincode::config::Configuration<bincode::config::LittleEndian, bincode::config::Fixint, bincode::config::Limit<536870912>>, ()>>
+    0.9%  (   5)  <snaptokens::normalizers::precompiled::Precompiled>::from_config
+    0.9%  (   5)  <daachorse::build_helper::BuildHelper>::offset
+    0.5%  (   3)  <unknown>
+
+=== PROFILE: gpt-2:encode_4k_scalar (84094 iters, 0.01 ms/iter, 1.0 allocs/iter, 8.1 KiB/iter, 589 samples) ===
+   52.1%  ( 307)  snaptokens::models::bpe::pack_short_range_inbounds
+   22.1%  ( 130)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+   11.2%  (  66)  <snaptokens::models::bpe::EncodeStream>::flush
+   11.2%  (  66)  snaptokens::pre_tokenizers::scanner::mask_scanner::r50k_algebra
+    1.0%  (   6)  <core::core_arch::x86::__m256i as memchr::vector::Vector>::cmpeq
+    0.8%  (   5)  <snaptokens::Tokenizer>::encode_input
+    0.3%  (   2)  <hashbrown::map::HashMap<alloc::boxed::Box<str>, (u32, u16), core::hash::BuildHasherDefault<snaptokens::models::bpe::FxStrHasher>>>::get::<str>
+    0.3%  (   2)  <snaptokens::Tokenizer>::try_encode_fused_bpe
+    0.2%  (   1)  <snaptokens::post_processors::PostProcessor>::post_process_single
+    0.2%  (   1)  <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids::<<snaptokens::Tokenizer>::encode_fused_byte_level_into::{closure#1}>
+
+=== PROFILE: gpt-2:ragged_32x512_special_true (4913 iters, 0.12 ms/iter, 131.0 allocs/iter, 493.8 KiB/iter, 446 samples) ===
+   14.1%  (  63)  <snaptokens::models::bpe::FlatCache>::prefetch_direct
+   13.0%  (  58)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    6.7%  (  30)  <snaptokens::models::bpe::EncodeStream>::flush
+    6.5%  (  29)  <snaptokens::models::bpe::EncodeStream>::push_mask_ranges::<true, true>
+    5.6%  (  25)  snaptokens::models::bpe::packed_key_hash
+    5.2%  (  23)  snaptokens::pre_tokenizers::scanner::mask_scanner::ascii_masks_avx512
+    5.2%  (  23)  core::ptr::write::<snaptokens::models::bpe::FusedPiece>
+    4.7%  (  21)  snaptokens::models::bpe::pack_short_range_inbounds
+    4.0%  (  18)  snaptokens::pre_tokenizers::scanner::mask_scanner::r50k_algebra
+    3.8%  (  17)  <crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+
+=== PROFILE: gpt-2:ragged_512x140_special_false (3326 iters, 0.18 ms/iter, 131.1 allocs/iter, 233.5 KiB/iter, 401 samples) ===
+   13.2%  (  53)  snaptokens::models::bpe::pack_short_range_inbounds
+   10.2%  (  41)  <snaptokens::models::bpe::EncodeStream>::flush
+    6.0%  (  24)  snaptokens::models::bpe::packed_key_hash
+    5.7%  (  23)  <crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+    5.5%  (  22)  <snaptokens::models::bpe::EncodeStream>::push_mask_ranges::<false, false>
+    5.0%  (  20)  snaptokens::pre_tokenizers::scanner::mask_scanner::r50k_batch_masks
+    5.0%  (  20)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    4.5%  (  18)  <snaptokens::models::bpe::EncodeStream>::push_mask_ranges::<false, true>
+    3.5%  (  14)  <snaptokens::models::bpe::FlatCache>::prefetch_direct
+    2.5%  (  10)  core::ptr::write::<snaptokens::models::bpe::FusedPiece>
+
+=== PROFILE: gpt-2:decode_4k (13745 iters, 0.04 ms/iter, 1.0 allocs/iter, 11.2 KiB/iter, 335 samples) ===
+   89.6%  ( 300)  <snaptokens::decoders::compiled::CompiledDecoder>::decode_concat::<<snaptokens::decoders::compiled::CompiledDecoder>::decode::{closure#3}>
+   10.4%  (  35)  snaptokens::decoders::byte_level::utf8_lossy
+
+=== PROFILE: gpt-2:decode_stream1_512 (7298 iters, 0.08 ms/iter, 2050.0 allocs/iter, 7.8 KiB/iter, 413 samples) ===
+   39.5%  ( 163)  <snaptokens::decoders::compiled::CompiledDecoder>::decode
+   27.6%  ( 114)  snaptokens::decode_stream::decode_stream_step
+   16.9%  (  70)  snaptokens::decoders::byte_level::utf8_lossy
+   12.8%  (  53)  <unknown>
+    3.1%  (  13)  snaptokens::decoders::byte_level::utf8_lossy::{closure#0}
+
+=== PROFILE: qwen-3:encode_4k_scalar (82704 iters, 0.01 ms/iter, 1.0 allocs/iter, 8.1 KiB/iter, 589 samples) ===
+   50.6%  ( 298)  snaptokens::pre_tokenizers::scanner::mask_scanner::qwen_batch_masks::<false, false>
+   18.2%  ( 107)  snaptokens::pre_tokenizers::scanner::mask_scanner::ascii_masks_avx512
+   16.8%  (  99)  <snaptokens::models::bpe::EncodeStream>::flush
+    5.8%  (  34)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    4.9%  (  29)  <*mut snaptokens::models::bpe::FusedPiece>::add
+    1.5%  (   9)  <snaptokens::normalizers::Normalizer>::normalize
+    0.5%  (   3)  <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids::<<snaptokens::Tokenizer>::encode_fused_split_into::{closure#2}>
+    0.5%  (   3)  <core::core_arch::x86::__m256i as memchr::vector::Vector>::cmpeq
+    0.5%  (   3)  <hashbrown::map::HashMap<alloc::boxed::Box<str>, (u32, u16), core::hash::BuildHasherDefault<snaptokens::models::bpe::FxStrHasher>>>::get::<str>
+    0.5%  (   3)  <core::result::Result<alloc::vec::Vec<u32>, snaptokens::Error>>::unwrap
+
+=== PROFILE: qwen-3:ragged_32x512_special_true (4249 iters, 0.14 ms/iter, 108.0 allocs/iter, 262.7 KiB/iter, 492 samples) ===
+   12.2%  (  60)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+   11.6%  (  57)  <snaptokens::models::bpe::EncodeStream>::flush
+   10.4%  (  51)  snaptokens::pre_tokenizers::scanner::mask_scanner::qwen_algebra::<false, false>
+    7.7%  (  38)  snaptokens::models::bpe::packed_key_hash
+    5.3%  (  26)  <snaptokens::models::bpe::EncodeStream>::push_mask_ranges::<true, true>
+    3.7%  (  18)  <icu_normalizer::ComposingNormalizerBorrowed>::normalize_to::<icu_normalizer::IsNormalizedSinkStr>
+    3.5%  (  17)  snaptokens::pre_tokenizers::scanner::mask_scanner::ascii_masks_avx512
+    3.0%  (  15)  core::ptr::write::<snaptokens::models::bpe::FusedPiece>
+    3.0%  (  15)  snaptokens::models::bpe::pack_short_range_inbounds
+    2.6%  (  13)  <snaptokens::models::bpe::FlatCache>::prefetch_direct
+
+=== PROFILE: qwen-3:ragged_512x140_special_false (3017 iters, 0.20 ms/iter, 140.1 allocs/iter, 369.1 KiB/iter, 460 samples) ===
+   11.7%  (  54)  snaptokens::models::bpe::pack_short_range_inbounds
+    9.3%  (  43)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    6.3%  (  29)  <snaptokens::models::bpe::EncodeStream>::flush
+    5.7%  (  26)  snaptokens::pre_tokenizers::scanner::mask_scanner::qwen_batch_masks::<false, false>
+    5.7%  (  26)  core::ptr::write::<snaptokens::models::bpe::FusedPiece>
+    5.0%  (  23)  snaptokens::models::bpe::packed_key_hash
+    4.8%  (  22)  snaptokens::pre_tokenizers::scanner::mask_scanner::qwen_ascii_carries
+    2.8%  (  13)  snaptokens::pre_tokenizers::scanner::mask_scanner::for_each_qwen_match_into::<false, 1, snaptokens::models::bpe::EncodeStream>
+    2.8%  (  13)  snaptokens::pre_tokenizers::scanner::mask_scanner::qwen_algebra::<false, false>
+    2.6%  (  12)  <snaptokens::normalizers::nfc::Nfc>::normalize
+
+=== PROFILE: qwen-3:encode_1m_single (276 iters, 2.18 ms/iter, 23.1 allocs/iter, 2465.4 KiB/iter, 532 samples) ===
+   16.9%  (  90)  <icu_normalizer::ComposingNormalizerBorrowed>::normalize_to::<icu_normalizer::IsNormalizedSinkStr>
+   12.4%  (  66)  snaptokens::pre_tokenizers::scanner::mask_scanner::ascii_masks_avx512
+    9.6%  (  51)  snaptokens::models::bpe::packed_key_hash
+    6.8%  (  36)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    6.6%  (  35)  <snaptokens::models::bpe::EncodeStream as snaptokens::pre_tokenizers::FusedPieceSink>::push_mask
+    6.2%  (  33)  <snaptokens::models::bpe::EncodeStream>::flush
+    5.8%  (  31)  <snaptokens::models::bpe::FlatCache>::get_packed_probed
+    4.9%  (  26)  <snaptokens::models::bpe::FlatCache>::prefetch_direct
+    3.9%  (  21)  core::ptr::write::<snaptokens::models::bpe::FusedPiece>
+    3.6%  (  19)  snaptokens::pre_tokenizers::scanner::mask_scanner::qwen_algebra::<false, false>
+
+=== PROFILE: qwen-3:decode_4k (13241 iters, 0.05 ms/iter, 1.0 allocs/iter, 14.3 KiB/iter, 351 samples) ===
+   91.7%  ( 322)  <snaptokens::decoders::compiled::CompiledDecoder>::decode_concat::<<snaptokens::decoders::compiled::CompiledDecoder>::decode::{closure#3}>
+    8.3%  (  29)  snaptokens::decoders::byte_level::utf8_lossy
+
+=== PROFILE: qwen-3:decode_stream1_512 (7205 iters, 0.08 ms/iter, 2049.0 allocs/iter, 9.4 KiB/iter, 425 samples) ===
+   43.5%  ( 185)  <snaptokens::Tokenizer>::decode
+   28.0%  ( 119)  <core::result::Result<alloc::string::String, snaptokens::Error>>::map_err::<alloc::string::String, snaptokens::decode_stream::decode_stream_step::{closure#2}>
+   15.8%  (  67)  snaptokens::decoders::byte_level::utf8_lossy
+   12.7%  (  54)  <unknown>
+
+=== PROFILE: deepseek-v3-2:encode_4k_scalar (55189 iters, 0.01 ms/iter, 1.0 allocs/iter, 8.1 KiB/iter, 591 samples) ===
+   82.2%  ( 486)  snaptokens::pre_tokenizers::scanner::unit_at
+   14.7%  (  87)  <snaptokens::models::bpe::EncodeStream>::flush
+    0.8%  (   5)  <core::core_arch::x86::__m256i as memchr::vector::Vector>::cmpeq
+    0.7%  (   4)  <memchr::vector::SensibleMoveMask as memchr::vector::MoveMask>::has_non_zero
+    0.5%  (   3)  <snaptokens::normalizers::Normalizer>::normalize
+    0.3%  (   2)  snaptokens::models::bpe::pack_short_range_tail
+    0.2%  (   1)  <snaptokens::pre_tokenizers::PreTokenizer>::fused_byte_level
+    0.2%  (   1)  <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids::<<snaptokens::Tokenizer>::encode_fused_split_into::{closure#2}>
+    0.2%  (   1)  <snaptokens::Tokenizer>::encode_fused_split_into::{closure#1}
+    0.2%  (   1)  <snaptokens::pre_tokenizers::PreTokenizer>::fused_byte_level::{closure#0}
+
+=== PROFILE: deepseek-v3-2:ragged_32x512_special_true (3104 iters, 0.19 ms/iter, 112.0 allocs/iter, 243.6 KiB/iter, 477 samples) ===
+   10.5%  (  50)  snaptokens::pre_tokenizers::scanner::scan_ascii_letters
+    9.4%  (  45)  snaptokens::pre_tokenizers::scanner::advance_deepseek_main
+    9.2%  (  44)  snaptokens::pre_tokenizers::scanner::unit_at
+    6.9%  (  33)  snaptokens::models::bpe::packed_key_hash
+    6.5%  (  31)  <snaptokens::models::bpe::EncodeStream>::flush
+    5.5%  (  26)  snaptokens::models::bpe::direct_cache_index
+    5.5%  (  26)  <snaptokens::models::bpe::FlatCache>::prefetch_direct
+    5.5%  (  26)  snaptokens::pre_tokenizers::scanner::scan_deepseek_punctuation_region
+    5.5%  (  26)  snaptokens::models::bpe::pack_short_range_inbounds
+    4.6%  (  22)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+
+=== PROFILE: deepseek-v3-2:ragged_512x140_special_false (2030 iters, 0.30 ms/iter, 149.1 allocs/iter, 367.1 KiB/iter, 474 samples) ===
+   10.8%  (  51)  snaptokens::pre_tokenizers::scanner::advance_deepseek_main
+   10.3%  (  49)  snaptokens::models::bpe::pack_short_range
+   10.1%  (  48)  snaptokens::models::bpe::pack_short_range_inbounds
+    5.9%  (  28)  snaptokens::pre_tokenizers::scanner::scan_ascii_letters
+    5.3%  (  25)  <snaptokens::models::bpe::FlatCache>::prefetch_direct
+    5.1%  (  24)  <snaptokens::models::bpe::EncodeStream>::push
+    4.9%  (  23)  <snaptokens::models::bpe::EncodeStream>::flush
+    4.2%  (  20)  <crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+    3.8%  (  18)  snaptokens::pre_tokenizers::scanner::scan_deepseek_lm
+    3.2%  (  15)  snaptokens::pre_tokenizers::scanner::scan_deepseek_punctuation_region
+
+=== PROFILE: deepseek-v3-2:encode_1m_single (226 iters, 2.66 ms/iter, 28.0 allocs/iter, 2418.9 KiB/iter, 517 samples) ===
+   16.6%  (  86)  snaptokens::pre_tokenizers::scanner::scan_ascii_letters
+   15.7%  (  81)  snaptokens::pre_tokenizers::scanner::advance_deepseek_main
+   14.9%  (  77)  snaptokens::models::bpe::packed_key_hash
+   10.6%  (  55)  <*const snaptokens::models::bpe::DirectCacheSlot>::add
+    6.2%  (  32)  snaptokens::pre_tokenizers::scanner::advance_deepseek_piece
+    5.2%  (  27)  <snaptokens::models::bpe::FlatCache>::get_packed_probed
+    4.6%  (  24)  <snaptokens::models::bpe::EncodeStream>::flush
+    4.4%  (  23)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    4.1%  (  21)  <snaptokens::models::bpe::FlatCache>::prefetch_direct
+    2.9%  (  15)  snaptokens::pre_tokenizers::scanner::scan_deepseek_punctuation_region
+
+=== PROFILE: deepseek-v3-2:decode_4k (12552 iters, 0.05 ms/iter, 1.0 allocs/iter, 15.2 KiB/iter, 337 samples) ===
+   94.1%  ( 317)  <snaptokens::decoders::compiled::CompiledDecoder>::span
+    5.9%  (  20)  snaptokens::decoders::byte_level::utf8_lossy
+
+=== PROFILE: deepseek-v3-2:decode_stream1_512 (7209 iters, 0.08 ms/iter, 2049.0 allocs/iter, 9.6 KiB/iter, 414 samples) ===
+   44.0%  ( 182)  <snaptokens::decoders::compiled::CompiledDecoder>::decode_concat::<<snaptokens::decoders::compiled::CompiledDecoder>::decode::{closure#3}>
+   28.7%  ( 119)  snaptokens::decode_stream::decode_stream_step
+   16.4%  (  68)  snaptokens::decoders::byte_level::utf8_lossy
+   10.6%  (  44)  <snaptokens::decode_stream::DecodeStream>::step
+    0.2%  (   1)  <unknown>
+
+=== PROFILE: gpt-oss:encode_4k_scalar (79757 iters, 0.01 ms/iter, 1.0 allocs/iter, 8.1 KiB/iter, 588 samples) ===
+   48.0%  ( 282)  <snaptokens::models::bpe::EncodeStream>::push_mask_ranges::<true, true>
+   22.1%  ( 130)  <snaptokens::models::bpe::EncodeStream>::flush
+   20.9%  ( 123)  snaptokens::pre_tokenizers::scanner::mask_scanner::ascii_masks_avx512
+    4.8%  (  28)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    1.4%  (   8)  snaptokens::pre_tokenizers::scanner::scan_llama_ascii_word
+    1.2%  (   7)  <memchr::vector::SensibleMoveMask as memchr::vector::MoveMask>::has_non_zero
+    0.5%  (   3)  <snaptokens::models::bpe::Bpe>::append_scanned_bpe_ids::<<snaptokens::Tokenizer>::encode_fused_split_into::{closure#2}>
+    0.3%  (   2)  <snaptokens::Tokenizer>::post_process
+    0.3%  (   2)  <snaptokens::models::bpe::Bpe>::append_uncached_piece_bpe_ids
+    0.3%  (   2)  <unknown>
+
+=== PROFILE: gpt-oss:ragged_32x512_special_true (4388 iters, 0.14 ms/iter, 99.0 allocs/iter, 231.1 KiB/iter, 427 samples) ===
+   12.2%  (  52)  core::ptr::write::<snaptokens::models::bpe::FusedPiece>
+    9.8%  (  42)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    8.0%  (  34)  snaptokens::pre_tokenizers::scanner::mask_scanner::mask_algebra::<snaptokens::pre_tokenizers::scanner::mask_scanner::ContractionScheme>
+    7.3%  (  31)  snaptokens::pre_tokenizers::scanner::mask_scanner::batch_masks_avx512::<snaptokens::pre_tokenizers::scanner::mask_scanner::ContractionScheme>
+    7.0%  (  30)  snaptokens::models::bpe::packed_key_hash
+    5.6%  (  24)  <snaptokens::models::bpe::EncodeStream>::flush
+    5.6%  (  24)  <snaptokens::models::bpe::EncodeStream>::push_mask_ranges::<true, true>
+    5.2%  (  22)  <crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+    4.7%  (  20)  <snaptokens::models::bpe::FlatCache>::prefetch_direct
+    3.5%  (  15)  snaptokens::models::bpe::pack_short_range_inbounds
+
+=== PROFILE: gpt-oss:ragged_512x140_special_false (2998 iters, 0.20 ms/iter, 131.1 allocs/iter, 365.6 KiB/iter, 506 samples) ===
+   10.1%  (  51)  <snaptokens::models::bpe::EncodeStream>::flush
+    9.7%  (  49)  snaptokens::pre_tokenizers::scanner::mask_scanner::mask_algebra::<snaptokens::pre_tokenizers::scanner::mask_scanner::ContractionScheme>
+    8.1%  (  41)  snaptokens::models::bpe::pack_short_range
+    5.3%  (  27)  snaptokens::pre_tokenizers::scanner::mask_scanner::for_each_match_into::<true, 3, snaptokens::models::bpe::EncodeStream>
+    4.9%  (  25)  <snaptokens::models::bpe::FlatCache>::prefetch_direct
+    4.5%  (  23)  snaptokens::models::bpe::packed_key_hash
+    3.8%  (  19)  snaptokens::pre_tokenizers::scanner::scan_llama_ascii::<true, 3>
+    3.6%  (  18)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    3.4%  (  17)  snaptokens::models::bpe::pack_short_range_tail
+    3.0%  (  15)  <snaptokens::models::bpe::FlatCache>::get_packed_probed
+
+=== PROFILE: gpt-oss:encode_1m_single (349 iters, 1.72 ms/iter, 18.3 allocs/iter, 2404.4 KiB/iter, 503 samples) ===
+   10.7%  (  54)  snaptokens::models::bpe::direct_cache_index
+   10.5%  (  53)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    8.7%  (  44)  core::ptr::write::<snaptokens::models::bpe::FusedPiece>
+    8.7%  (  44)  <snaptokens::models::bpe::FlatCache>::prefetch_direct
+    8.5%  (  43)  <snaptokens::models::bpe::EncodeStream>::flush
+    8.5%  (  43)  snaptokens::pre_tokenizers::scanner::mask_scanner::mask_algebra::<snaptokens::pre_tokenizers::scanner::mask_scanner::ContractionScheme>
+    6.2%  (  31)  <snaptokens::models::bpe::EncodeStream as snaptokens::pre_tokenizers::FusedPieceSink>::push_mask
+    5.4%  (  27)  <snaptokens::models::bpe::EncodeStream>::push_mask_ranges::<true, true>
+    4.4%  (  22)  <snaptokens::models::bpe::FlatCache>::get_packed_probed
+    3.8%  (  19)  snaptokens::pre_tokenizers::scanner::mask_scanner::ascii_masks_avx512
+
+=== PROFILE: gpt-oss:decode_4k (12765 iters, 0.05 ms/iter, 1.0 allocs/iter, 15.4 KiB/iter, 318 samples) ===
+   90.3%  ( 287)  <snaptokens::decoders::compiled::CompiledDecoder>::span
+    9.7%  (  31)  snaptokens::decoders::byte_level::utf8_lossy
+
+=== PROFILE: gpt-oss:decode_stream1_512 (7185 iters, 0.08 ms/iter, 2049.0 allocs/iter, 9.8 KiB/iter, 416 samples) ===
+   42.8%  ( 178)  <snaptokens::decoders::compiled::CompiledDecoder>::decode
+   29.3%  ( 122)  <core::result::Result<alloc::string::String, snaptokens::Error>>::map_err::<alloc::string::String, snaptokens::decode_stream::decode_stream_step::{closure#1}>
+   15.1%  (  63)  snaptokens::decoders::byte_level::utf8_lossy
+   12.7%  (  53)  <unknown>
+
+=== PROFILE: gemma-3:encode_4k_scalar (6279 iters, 0.10 ms/iter, 43.0 allocs/iter, 72.8 KiB/iter, 511 samples) ===
+   25.0%  ( 128)  snaptokens::models::bpe::encode::split_on_unbridgeable_bigrams
+   24.1%  ( 123)  <snaptokens::models::bpe::VocabLookup>::get
+   19.0%  (  97)  snaptokens::normalizers::replace::replace_literal
+   15.5%  (  79)  <daachorse::bytewise::State>::base
+   12.3%  (  63)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+    1.6%  (   8)  <snaptokens::models::bpe::Bpe>::next_match
+    1.2%  (   6)  <snaptokens::pre_tokenized::PreTokenizedString>::split_text
+    0.4%  (   2)  <snaptokens::Tokenizer>::build_pre_tokenized_from_segments::{closure#1}
+    0.2%  (   1)  <alloc::raw_vec::RawVec<snaptokens::pre_tokenized::Split>>::grow_one
+    0.2%  (   1)  <alloc::vec::Vec<snaptokens::pre_tokenized::Split>>::push_mut
+
+=== PROFILE: gemma-3:ragged_32x512_special_true (492 iters, 1.22 ms/iter, 1421.5 allocs/iter, 1687.6 KiB/iter, 515 samples) ===
+   14.2%  (  73)  <*const snaptokens::models::bpe::DirectCacheSlot>::add
+   13.0%  (  67)  <snaptokens::models::bpe::VocabLookup>::get
+   10.3%  (  53)  snaptokens::normalizers::replace::replace_literal
+    9.9%  (  51)  snaptokens::models::bpe::encode::split_on_unbridgeable_bigrams
+    5.4%  (  28)  <snaptokens::models::bpe::PackedVocabulary>::bytes_at
+    4.7%  (  24)  <snaptokens::Tokenizer>::encode_input::{closure#1}
+    4.7%  (  24)  <daachorse::bytewise::iter::LeftmostFindIterator<&str, u32> as core::iter::traits::iterator::Iterator>::next
+    3.5%  (  18)  snaptokens::models::bpe::fx_hash_bytes
+    3.5%  (  18)  core::ptr::write::<snaptokens::pre_tokenized::Split>
+    3.1%  (  16)  snaptokens::models::bpe::vocab_hash
+
+=== PROFILE: gemma-3:ragged_512x140_special_false (387 iters, 1.55 ms/iter, 6848.3 allocs/iter, 1558.9 KiB/iter, 478 samples) ===
+   17.2%  (  82)  <*const snaptokens::models::bpe::DirectCacheSlot>::add
+   13.6%  (  65)  <snaptokens::models::bpe::VocabLookup>::get
+   11.3%  (  54)  snaptokens::normalizers::replace::replace_literal
+    7.1%  (  34)  snaptokens::models::bpe::encode::split_on_unbridgeable_bigrams
+    6.3%  (  30)  core::ptr::write::<snaptokens::pre_tokenized::Split>
+    4.6%  (  22)  <daachorse::bytewise::iter::LeftmostFindIterator<&str, u32> as core::iter::traits::iterator::Iterator>::next
+    4.4%  (  21)  <snaptokens::models::bpe::PackedVocabulary>::bytes_at
+    4.4%  (  21)  <std::sys::thread_local::native::lazy::Storage<core::cell::RefCell<snaptokens::models::bpe::FlatCache>, ()>>::get_or_init::<snaptokens::models::bpe::TL_BPE_CACHE::__rust_std_internal_init_fn>
+    4.2%  (  20)  snaptokens::models::bpe::fx_hash_bytes
+    3.3%  (  16)  <daachorse::bytewise::State>::check
+
+=== PROFILE: gemma-3:encode_1m_single (22 iters, 28.35 ms/iter, 14980.3 allocs/iter, 25534.4 KiB/iter, 526 samples) ===
+   23.8%  ( 125)  snaptokens::models::bpe::encode::split_on_unbridgeable_bigrams
+   22.1%  ( 116)  <snaptokens::models::bpe::VocabLookup>::get
+   13.3%  (  70)  <daachorse::bytewise::DoubleArrayAhoCorasick<u32>>::next_state_id_leftmost_unchecked
+   12.5%  (  66)  core::slice::memchr::memchr_naive
+   10.3%  (  54)  <*const snaptokens::models::bpe::DirectCacheSlot>::add
+    4.9%  (  26)  snaptokens::normalizers::replace::replace_literal
+    4.0%  (  21)  <snaptokens::pre_tokenized::PreTokenizedString>::tokenize::<<snaptokens::Tokenizer>::encode_input::{closure#1}>::{closure#0}::{closure#0}
+    2.7%  (  14)  <snaptokens::models::bpe::Bpe>::append_bpe_ids
+    2.5%  (  13)  <snaptokens::models::bpe::FlatCache>::get
+    0.6%  (   3)  <snaptokens::models::bpe::ExactTokenMatcher>::next_match
+
+=== PROFILE: gemma-3:decode_4k (12327 iters, 0.05 ms/iter, 1.0 allocs/iter, 13.8 KiB/iter, 290 samples) ===
+   92.1%  ( 267)  core::iter::adapters::filter::filter_fold::<(usize, u32), usize, <snaptokens::decoders::compiled::CompiledDecoder>::decode::{closure#1}, core::iter::adapters::map::map_fold<(usize, u32), usize, usize, <snaptokens::decoders::compiled::CompiledDecoder>::decode::{closure#2}, <usize as core::iter::traits::accum::Sum>::sum<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<u32>, <snaptokens::decoders::compiled::CompiledDecoder>::decode::{closure#0}>, <snaptokens::decoders::compiled::CompiledDecoder>::decode::{closure#1}>, <snaptokens::decoders::compiled::CompiledDecoder>::decode::{closure#2}>>::{closure#0}>::{closure#0}>::{closure#0}
+    7.9%  (  23)  snaptokens::decoders::byte_level::utf8_lossy
+
+=== PROFILE: gemma-3:decode_stream1_512 (7239 iters, 0.08 ms/iter, 2046.0 allocs/iter, 9.1 KiB/iter, 427 samples) ===
+   49.6%  ( 212)  <snaptokens::decoders::compiled::CompiledDecoder>::decode
+   23.7%  ( 101)  snaptokens::decode_stream::decode_stream_step
+   13.8%  (  59)  snaptokens::decoders::byte_level::utf8_lossy
+   12.9%  (  55)  <unknown>
+
+=== PROFILE: t5-base:encode_4k_scalar (4101 iters, 0.15 ms/iter, 24.0 allocs/iter, 74.4 KiB/iter, 566 samples) ===
+   69.4%  ( 393)  <snaptokens::models::unigram::Unigram>::append_viterbi_ids
+   10.1%  (  57)  <snaptokens::pre_tokenizers::WhitespaceSplit>::for_each_word::<(), <snaptokens::pre_tokenizers::metaspace::Metaspace>::pre_tokenize_after_whitespace::{closure#0}>
+    7.6%  (  43)  <snaptokens::pre_tokenizers::metaspace::Metaspace>::for_each_marker_range::<(), <snaptokens::pre_tokenizers::metaspace::Metaspace>::append_split_ranges::{closure#0}>
+    5.3%  (  30)  <snaptokens::pre_tokenizers::metaspace::Metaspace>::append_whitespace_free
+    3.5%  (  20)  <snaptokens::models::unigram::Unigram>::emit_path_ids
+    2.5%  (  14)  snaptokens::normalizers::precompiled::first_non_printable_ascii
+    1.2%  (   7)  <snaptokens::models::unigram::Unigram>::append_split_viterbi_ids
+    0.4%  (   2)  <alloc::raw_vec::RawVec<snaptokens::pre_tokenized::Split>>::grow_one
+
+=== PROFILE: t5-base:ragged_32x512_special_true (416 iters, 1.44 ms/iter, 825.2 allocs/iter, 1448.4 KiB/iter, 559 samples) ===
+   21.1%  ( 118)  <snaptokens::models::unigram::Unigram>::tokenize_matches_into::<daachorse::bytewise::iter::FindOverlappingIterator<daachorse::bytewise::iter::U8SliceIterator<&[u8]>, u32>>
+   11.4%  (  64)  <alloc::raw_vec::RawVec<snaptokens::models::unigram::BestPathNode>>::reserve
+    8.2%  (  46)  <snaptokens::pre_tokenizers::WhitespaceSplit>::for_each_word::<(), <snaptokens::pre_tokenizers::metaspace::Metaspace>::pre_tokenize_after_whitespace::{closure#0}>
+    8.2%  (  46)  <daachorse::bytewise::State>::check
+    6.6%  (  37)  <daachorse::Match<u32>>::start
+    6.6%  (  37)  <*mut snaptokens::models::unigram::BestPathNode>::add
+    5.7%  (  32)  <daachorse::bytewise::iter::FindOverlappingIterator<daachorse::bytewise::iter::U8SliceIterator<&[u8]>, u32> as core::iter::traits::iterator::Iterator>::next
+    5.5%  (  31)  <daachorse::bytewise::DoubleArrayAhoCorasick<u32>>::next_state_id_unchecked
+    3.9%  (  22)  <snaptokens::models::unigram::Unigram>::emit_path_ids
+    3.9%  (  22)  <snaptokens::pre_tokenizers::metaspace::Metaspace>::for_each_marker_range::<(), <snaptokens::pre_tokenizers::metaspace::Metaspace>::append_split_ranges::{closure#0}>
+
+=== PROFILE: t5-base:ragged_512x140_special_false (311 iters, 1.93 ms/iter, 8562.6 allocs/iter, 2061.1 KiB/iter, 501 samples) ===
+   30.7%  ( 154)  <daachorse::bytewise::iter::FindOverlappingIterator<daachorse::bytewise::iter::U8SliceIterator<&[u8]>, u32> as core::iter::traits::iterator::Iterator>::next
+   16.0%  (  80)  <daachorse::bytewise::State>::check
+    9.8%  (  49)  <snaptokens::models::unigram::Unigram>::tokenize_matches_into::<daachorse::bytewise::iter::FindOverlappingIterator<daachorse::bytewise::iter::U8SliceIterator<&[u8]>, u32>>
+    5.0%  (  25)  <snaptokens::pre_tokenizers::metaspace::Metaspace>::for_each_marker_range::<(), <snaptokens::pre_tokenizers::metaspace::Metaspace>::append_split_ranges::{closure#0}>
+    4.2%  (  21)  <snaptokens::pre_tokenizers::WhitespaceSplit>::for_each_word::<(), <snaptokens::pre_tokenizers::metaspace::Metaspace>::pre_tokenize_after_whitespace::{closure#0}>
+    4.0%  (  20)  <snaptokens::pre_tokenizers::metaspace::Metaspace>::append_whitespace_free
+    3.6%  (  18)  <alloc::raw_vec::RawVec<snaptokens::pre_tokenized::Split>>::grow_one
+    3.4%  (  17)  <snaptokens::models::unigram::Unigram>::emit_path_ids
+    2.4%  (  12)  <alloc::vec::Vec<snaptokens::pre_tokenized::Split>>::push_mut
+    1.8%  (   9)  <core::slice::iter::Iter<u8> as core::iter::traits::iterator::Iterator>::all::<<snaptokens::normalizers::precompiled::Precompiled>::normalize::{closure#0}>
+
+=== PROFILE: t5-base:encode_1m_single (33 iters, 18.57 ms/iter, 1507.9 allocs/iter, 5567.1 KiB/iter, 598 samples) ===
+   21.9%  ( 131)  <daachorse::bytewise::State>::check
+   13.4%  (  80)  <usize as core::slice::index::SliceIndex<[snaptokens::models::unigram::BestPathNode]>>::get_unchecked
+    9.5%  (  57)  <daachorse::MatchKind as core::cmp::PartialEq>::eq
+    7.4%  (  44)  <snaptokens::pre_tokenizers::WhitespaceSplit>::for_each_word::<alloc::string::String, <snaptokens::pre_tokenizers::metaspace::Metaspace>::for_each_word_piece<alloc::string::String, snaptokens::models::unigram::encode::encode_metaspace_segment_partitions::{closure#0}::{closure#0}::{closure#0}>::{closure#0}>
+    6.7%  (  40)  <core::option::Option<core::num::nonzero::NonZero<u32>>>::and_then::<u32, <daachorse::bytewise::DoubleArrayAhoCorasick<u32>>::child_index_unchecked::{closure#0}>
+    4.5%  (  27)  <snaptokens::models::unigram::Unigram>::tokenize_matches_into::<daachorse::bytewise::iter::FindOverlappingIterator<daachorse::bytewise::iter::U8SliceIterator<&[u8]>, u32>>
+    4.3%  (  26)  <daachorse::bytewise::iter::U8SliceIterator<&[u8]> as core::iter::traits::iterator::Iterator>::next
+    4.3%  (  26)  <daachorse::bytewise::State>::base
+    4.0%  (  24)  <snaptokens::models::unigram::Unigram>::emit_path_ids
+    3.8%  (  23)  <[_]>::reverse::revswap::<snaptokens::models::unigram::PathPiece>
+
+=== PROFILE: t5-base:decode_4k (14559 iters, 0.04 ms/iter, 1.0 allocs/iter, 9.4 KiB/iter, 362 samples) ===
+   95.3%  ( 345)  <snaptokens::decoders::compiled::CompiledDecoder>::decode_concat::<<snaptokens::decoders::compiled::CompiledDecoder>::decode::{closure#3}>
+    3.9%  (  14)  snaptokens::decoders::byte_level::utf8_lossy
+    0.3%  (   1)  snaptokens::decoders::compiled::append_replaced
+    0.3%  (   1)  <snaptokens::added_tokens::AddedTokens>::decode_lookup
+    0.3%  (   1)  <unknown>
+
+=== PROFILE: t5-base:decode_stream1_512 (6235 iters, 0.10 ms/iter, 2022.0 allocs/iter, 6.5 KiB/iter, 425 samples) ===
+   37.6%  ( 160)  <snaptokens::decoders::compiled::CompiledDecoder>::decode
+   24.7%  ( 105)  snaptokens::decode_stream::decode_stream_step
+    9.6%  (  41)  snaptokens::decoders::byte_level::utf8_lossy
+    9.6%  (  41)  snaptokens::decoders::compiled::append_replaced
+    8.2%  (  35)  <unknown>
+    7.5%  (  32)  snaptokens::decoders::compiled::token_bytes
+    1.9%  (   8)  memchr::arch::x86_64::memchr::memchr_raw::find_avx2
+    0.5%  (   2)  memchr::arch::x86_64::memchr::memchr_raw
+    0.2%  (   1)  snaptokens::decoders::byte_fallback::parse_byte_token_bytes

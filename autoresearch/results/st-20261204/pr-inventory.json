@@ -1,0 +1,305 @@
+{
+  "source": "https://api.github.com/repos/coder-2011/snaptokens/pulls?state=all&per_page=100",
+  "as_of": "2026-12-04",
+  "scope": "Original backlog, separate evaluator change and subsequent wave PRs. Entries describe PR state, not the exact SHA on which each measurement ran. No release or holdout promotion.",
+  "main": "53116c28475483c08cfa50270fa2a572adaf10ae",
+  "pull_requests": [
+    {
+      "number": 36,
+      "title": "add sequence-pair encoding with template metadata",
+      "url": "https://github.com/coder-2011/snaptokens/pull/36",
+      "base": "9cad35e97464de3705a9e5d57e45ffbeacf90145",
+      "head": "e9d276481ccda83aa21a4ea845ec470a981d0e30",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 40,
+      "title": "Rename DirectCacheSlot payload fields to packed_head_value and tail_value",
+      "url": "https://github.com/coder-2011/snaptokens/pull/40",
+      "base": "c2e6fcde9dde87f849696a3e416fad5c202396ab",
+      "head": "26987ec396218579c267f49d7cbc69a36f06c8ed",
+      "merge": "4ca50596bda39d91493e536edc848052a9613b6b",
+      "status": "merged"
+    },
+    {
+      "number": 42,
+      "title": "compact bpe merge entries and index results by rank",
+      "url": "https://github.com/coder-2011/snaptokens/pull/42",
+      "base": "5b3d2ef300068b2beb7e16c6325a9f2522044828",
+      "head": "e781230cf65e1f1c683126fde1fdaa0022a2f3ea",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 43,
+      "title": "Decode throughput: fused lanes, trusted reads, parallel batches",
+      "url": "https://github.com/coder-2011/snaptokens/pull/43",
+      "base": "42c62992421108d0e1659ed7957188e327f469d3",
+      "head": "66e00a6caa358d71513fe3af79792988c0f0aecb",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 44,
+      "title": "perf(bpe): partition single large documents across workers",
+      "url": "https://github.com/coder-2011/snaptokens/pull/44",
+      "base": "0d6744beae31eb745b605604ac5af48fe00fc4d5",
+      "head": "67c2a8e0c1872c1d857811d28983681467ee95f1",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 45,
+      "title": "perf(bpe): index VocabLookup and RankedMergeMap from high hash bits",
+      "url": "https://github.com/coder-2011/snaptokens/pull/45",
+      "base": "0d6744beae31eb745b605604ac5af48fe00fc4d5",
+      "head": "2ac91bd0052b5dc5c1a83c24a8bd6d35f136e05e",
+      "merge": "e237108f98bbfc12fb938c0e6d9c66425244d1d0",
+      "status": "merged"
+    },
+    {
+      "number": 46,
+      "title": "fix decoder stage and token boundary semantics",
+      "url": "https://github.com/coder-2011/snaptokens/pull/46",
+      "base": "0d6744beae31eb745b605604ac5af48fe00fc4d5",
+      "head": "134e0319c66719acffba708ff5de88fe414b21a1",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 47,
+      "title": "borrow bytelevel inputs and decode checked vocabulary bytes",
+      "url": "https://github.com/coder-2011/snaptokens/pull/47",
+      "base": "134e0319c66719acffba708ff5de88fe414b21a1",
+      "head": "c74412fbdf3fab046fa2fa228c9c3d2df066ebfe",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 48,
+      "title": "decode terminal metaspace into one exactly sized string",
+      "url": "https://github.com/coder-2011/snaptokens/pull/48",
+      "base": "c74412fbdf3fab046fa2fa228c9c3d2df066ebfe",
+      "head": "5edb5bdc970c65ab455a86403faa553d54899b27",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 49,
+      "title": "skip literal searches longer than the input",
+      "url": "https://github.com/coder-2011/snaptokens/pull/49",
+      "base": "5edb5bdc970c65ab455a86403faa553d54899b27",
+      "head": "cc3429a703b4fabe19d8fdcfabaa74df8a093e7e",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 50,
+      "title": "reject absent added token ids before hashing",
+      "url": "https://github.com/coder-2011/snaptokens/pull/50",
+      "base": "cc3429a703b4fabe19d8fdcfabaa74df8a093e7e",
+      "head": "7c42fc1f18740c7f85764fe3bf4d259026811c93",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 51,
+      "title": "preserve borrowed decoder pieces until final output",
+      "url": "https://github.com/coder-2011/snaptokens/pull/51",
+      "base": "7c42fc1f18740c7f85764fe3bf4d259026811c93",
+      "head": "8edcf742a924af07c89e9e1301ddb423c41f69b4",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 53,
+      "title": "fix load scoring and measure construction paths separately",
+      "url": "https://github.com/coder-2011/snaptokens/pull/53",
+      "base": "0d6744beae31eb745b605604ac5af48fe00fc4d5",
+      "head": "8709a0c3f5d6f7ce4a4abbfa58905c681ede762f",
+      "merge": "8a6246fd8e26e70f48126d2ecba7142e199e719d",
+      "status": "merged"
+    },
+    {
+      "number": 54,
+      "title": "perf(bpe): exact boundary-window single-doc partitioning across all encode APIs",
+      "url": "https://github.com/coder-2011/snaptokens/pull/54",
+      "base": "e237108f98bbfc12fb938c0e6d9c66425244d1d0",
+      "head": "861a132ab5df04e27ddc6abffdcaba1542c606df",
+      "merge": "d135f341c0bba9a9bde1fdeabf3b633ce2d96689",
+      "status": "merged"
+    },
+    {
+      "number": 55,
+      "title": "perf(decode): compiled per-ID byte arena, #46 correctness fixes, and parallel decode_batch",
+      "url": "https://github.com/coder-2011/snaptokens/pull/55",
+      "base": "d135f341c0bba9a9bde1fdeabf3b633ce2d96689",
+      "head": "821153e5c9a1aae3a7752b1850161c0664a2697e",
+      "merge": "06216b445d3f0338db0f38497cde8fd5c273ccd4",
+      "status": "merged"
+    },
+    {
+      "number": 56,
+      "title": "perf(bpe): 8-byte merge queue with L1 scratch IDs, stack short encoded merge, and stack ignore_merges",
+      "url": "https://github.com/coder-2011/snaptokens/pull/56",
+      "base": "06216b445d3f0338db0f38497cde8fd5c273ccd4",
+      "head": "8abe78c3ce6d81e64213671bff6f4c9c3cf1d995",
+      "merge": "0a8a7e6dbd9ba7be881d6a7a28ee164169d12776",
+      "status": "merged"
+    },
+    {
+      "number": 57,
+      "title": "perf(load): single-pass BPE shortcut/BMP construction and zero-clone JSON vocab load",
+      "url": "https://github.com/coder-2011/snaptokens/pull/57",
+      "base": "0a8a7e6dbd9ba7be881d6a7a28ee164169d12776",
+      "head": "5cbeeb366a99a24b9e7f2751412a0dbe8b7f0e57",
+      "merge": "253a76d7a54232d598f0506b1112d89e4fcc4bfd",
+      "status": "merged"
+    },
+    {
+      "number": 58,
+      "title": "perf(bpe): 2 MiB-aligned pre-touch THP cache tables, exact output reserve, and Clone cache reuse",
+      "url": "https://github.com/coder-2011/snaptokens/pull/58",
+      "base": "253a76d7a54232d598f0506b1112d89e4fcc4bfd",
+      "head": "b6178b562d1fd3f0de5962eb481f1279d41ae386",
+      "merge": "5d92a0d2908cdb1cc2d7f678e4f053e01e00a7ab",
+      "status": "merged"
+    },
+    {
+      "number": 59,
+      "title": "feat(pair,python): sequence-pair encoding with zero-alloc single fast path and GIL-free parallel decode",
+      "url": "https://github.com/coder-2011/snaptokens/pull/59",
+      "base": "5d92a0d2908cdb1cc2d7f678e4f053e01e00a7ab",
+      "head": "8f9e60a0468124bf5d0bc0741a8097262d1fe065",
+      "merge": "f6b1afcd13e9a859cac1762daf5cd075e16dee9d",
+      "status": "merged"
+    },
+    {
+      "number": 60,
+      "title": "perf(decode): single-pass compiled decode with 16-byte fixed-width piece copies",
+      "url": "https://github.com/coder-2011/snaptokens/pull/60",
+      "base": "f6b1afcd13e9a859cac1762daf5cd075e16dee9d",
+      "head": "42b5a0a5bece9ba9566e0b2f29cb397031771188",
+      "merge": "d8f9ac26bdfff3dc0ff5e009d1247e79bbbff37d",
+      "status": "merged"
+    },
+    {
+      "number": 61,
+      "title": "perf(decode): compiled-arena stateful DecodeStream, O(1) priming, and step_one/step_slice",
+      "url": "https://github.com/coder-2011/snaptokens/pull/61",
+      "base": "d8f9ac26bdfff3dc0ff5e009d1247e79bbbff37d",
+      "head": "7e07c79547b247ecafe9709034b5c97fef920eef",
+      "merge": "1c234fbbacfcfdfc007a6ed79c225f99a167ecb2",
+      "status": "merged"
+    },
+    {
+      "number": 62,
+      "title": "perf(normalizers): SIMD <0xCC island NFC scanner and SIMD/memchr literal replace",
+      "url": "https://github.com/coder-2011/snaptokens/pull/62",
+      "base": "1c234fbbacfcfdfc007a6ed79c225f99a167ecb2",
+      "head": "a884786e827fa5cef98dd836e6097baa19ecf65c",
+      "merge": "302775be0b0ce80c20dd15173224ecd2ee8bb80c",
+      "status": "merged"
+    },
+    {
+      "number": 63,
+      "title": "perf(load): whole-arena SIMD UTF-8 validation and fork-neutral parallel .st hash verification",
+      "url": "https://github.com/coder-2011/snaptokens/pull/63",
+      "base": "302775be0b0ce80c20dd15173224ecd2ee8bb80c",
+      "head": "4307ab84ad9726d4e04ec364350468a0eb8bb057",
+      "merge": "048e374b1481665d87861b0de2db4f1cdb8d9b9a",
+      "status": "merged"
+    },
+    {
+      "number": 64,
+      "title": "perf(scanner): AVX-512/AVX2/NEON push_mask SIMD scanner for DeepSeek",
+      "url": "https://github.com/coder-2011/snaptokens/pull/64",
+      "base": "048e374b1481665d87861b0de2db4f1cdb8d9b9a",
+      "head": "fa0f370bc215da20363a9c50bc73f20566cd47ad",
+      "merge": "ed3bca9f6057a0097dcbec5ce12872670e8b116d",
+      "status": "merged"
+    },
+    {
+      "number": 65,
+      "title": "perf(bpe): fused streaming and partitioned SentencePiece-BPE lane (Gemma) + 4-8 byte added-token prefilter",
+      "url": "https://github.com/coder-2011/snaptokens/pull/65",
+      "base": "ed3bca9f6057a0097dcbec5ce12872670e8b116d",
+      "head": "80b938702def48d71e1825644edd8429c743ecca",
+      "merge": "944f9730c1667f1345551b78848f5a4bd64d2b64",
+      "status": "merged"
+    },
+    {
+      "number": 66,
+      "title": "perf(ragged): inline special-token wrap, generic flat ragged sink, and many-core parallel cutoff cap",
+      "url": "https://github.com/coder-2011/snaptokens/pull/66",
+      "base": "944f9730c1667f1345551b78848f5a4bd64d2b64",
+      "head": "15078760a72197d8de9ef7b223beafe4e44c76df",
+      "merge": "360fed29fe152f964684a7a61a51e1408c2ace41",
+      "status": "merged"
+    },
+    {
+      "number": 67,
+      "title": "perf(python): flat single-buffer decode_batch, stack decode, frozen Tokenizer, and zero-alloc DecodeStream step",
+      "url": "https://github.com/coder-2011/snaptokens/pull/67",
+      "base": "360fed29fe152f964684a7a61a51e1408c2ace41",
+      "head": "ec8d593db150f4fbe33eb5f4e5c308c1e592a62e",
+      "merge": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "status": "merged"
+    },
+    {
+      "number": 68,
+      "title": "perf(unigram): certify exact vocabulary words and stream Metaspace splits",
+      "url": "https://github.com/coder-2011/snaptokens/pull/68",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "head": "5468e48516faf9634aec1424e75d7a893447725f",
+      "merge": null,
+      "status": "open draft"
+    },
+    {
+      "number": 69,
+      "title": "perf(scanner): use integer carries for SIMD run masks",
+      "url": "https://github.com/coder-2011/snaptokens/pull/69",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "head": "4c18c226ea69bf9e54ddbe463a6418b53e2e6b08",
+      "merge": null,
+      "status": "closed unmerged"
+    },
+    {
+      "number": 70,
+      "title": "perf: vectorize added-token start-byte prefilter",
+      "url": "https://github.com/coder-2011/snaptokens/pull/70",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "head": "eada7cf4180409df9d29ece2a60f79b877224c10",
+      "merge": null,
+      "status": "open draft"
+    },
+    {
+      "number": 71,
+      "title": "perf(python): retain PyO3 UTF-8 backing for scalar and pair inputs",
+      "url": "https://github.com/coder-2011/snaptokens/pull/71",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "head": "9696cc3085cb23a1715e7be31e415437f5bb8b89",
+      "merge": "53116c28475483c08cfa50270fa2a572adaf10ae",
+      "status": "merged"
+    },
+    {
+      "number": 72,
+      "title": "Match Hugging Face Unicode 16 in fixed tokenizer scanners",
+      "url": "https://github.com/coder-2011/snaptokens/pull/72",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "head": "631ca40b7131f7564a08f48bd01184d6cad547c5",
+      "merge": null,
+      "status": "open draft"
+    },
+    {
+      "number": 74,
+      "title": "Match Unicode long s in case-insensitive fixed-scanner contractions",
+      "url": "https://github.com/coder-2011/snaptokens/pull/74",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "head": "dcf1b6d101fd5db054a3c84c5c2dc96bb15eeb18",
+      "merge": null,
+      "status": "open draft"
+    }
+  ]
+}

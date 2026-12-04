@@ -1,0 +1,15 @@
+full-ID bytes match 136800 SHA256 ecbaa2a2b0f16b2c7c6418301752732486c55745e064b9ad16285a5c79b7b227
+smoke {"parent": {"bytes": 77900, "ids": 34200, "hash": 10093478040314873193, "load_ns": 1059501181, "cold_ns": 8729008, "warm_ns": 26152702, "pre_rss": 59388, "rss": 69880, "hwm": 83344, "other": 3.299498791838325, "sibling": 0.9790275212209297}, "candidate": {"bytes": 77900, "ids": 34200, "hash": 10093478040314873193, "load_ns": 896535201, "cold_ns": 6798394, "warm_ns": 26854188, "pre_rss": 59316, "rss": 70044, "hwm": 83276, "other": 3.1865924229359726, "sibling": 1.0004761687216135}}
+quartet 0 ['pre-quartet idle gate exceeded']
+quartet 1 ['pre-quartet idle gate exceeded']
+quartet 2 ['pre-quartet idle gate exceeded']
+quartet 3 ['pre-quartet idle gate exceeded']
+quartet 4 ['pre-quartet idle gate exceeded']
+quartet 5 ['pre-quartet idle gate exceeded']
+quartet 6 ['pre-quartet idle gate exceeded']
+quartet 7 ['pre-quartet idle gate exceeded']
+quartet 8 ['pre-quartet idle gate exceeded']
+quartet 9 ['pre-quartet idle gate exceeded']
+quartet 10 ['pre-quartet idle gate exceeded']
+quartet 11 ['in-quartet contention exceeded']
+{"planned": 12, "accepted": 0, "status": "inconclusive: fewer than 8 accepted quartets; no estimate or interval"}

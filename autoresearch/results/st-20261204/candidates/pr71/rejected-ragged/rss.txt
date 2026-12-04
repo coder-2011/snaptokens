@@ -1,0 +1,16 @@
+/tmp/w309-stage-a
+qwen-3    1 MiB max RSS  167100 KiB (+ 68440 KiB) IDs    279959 digest 1feb904e5edb737950dd7614b1f965b95dd00e9eae89a2a484b619967c3fe51f
+/tmp/w3-09/stage-bonly
+qwen-3    1 MiB max RSS  168420 KiB (+ 70524 KiB) IDs    279959 digest 1feb904e5edb737950dd7614b1f965b95dd00e9eae89a2a484b619967c3fe51f
+/tmp/w309-stage-a
+t5-base   1 MiB max RSS   38844 KiB (+     0 KiB) IDs    344966 digest daf260017b54d0b91860d1e31392312db4976781650156bef6adea8cd2b3dda4
+/tmp/w3-09/stage-bonly
+t5-base   1 MiB max RSS   38344 KiB (+     0 KiB) IDs    344966 digest daf260017b54d0b91860d1e31392312db4976781650156bef6adea8cd2b3dda4
+/tmp/w309-stage-a
+qwen-3   16 MiB max RSS  223640 KiB (+ 94316 KiB) IDs   4580881 digest 807f3439a15dce46b6dbad052bfbf2146840eebeeb0e57d85d5024557221dfcc
+/tmp/w3-09/stage-bonly
+qwen-3   16 MiB max RSS  250108 KiB (+121596 KiB) IDs   4580881 digest 807f3439a15dce46b6dbad052bfbf2146840eebeeb0e57d85d5024557221dfcc
+/tmp/w309-stage-a
+t5-base  16 MiB max RSS  127932 KiB (+ 58472 KiB) IDs   5676311 digest aabc6d7c8ef54129a2217e37f48f5ad59185a05c10cade140b8c317c09266b1b
+/tmp/w3-09/stage-bonly
+t5-base  16 MiB max RSS  164380 KiB (+ 95320 KiB) IDs   5676311 digest aabc6d7c8ef54129a2217e37f48f5ad59185a05c10cade140b8c317c09266b1b

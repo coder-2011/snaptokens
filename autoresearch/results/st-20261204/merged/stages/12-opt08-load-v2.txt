@@ -1,0 +1,29 @@
+>>> Suite: load (pairs=4, rounds=3)
+  gpt-2:json                           1.1068x [1.0567, 1.1206]  (  90.96ms ->   82.19ms) HWM: 26.7-> 24.6MiB  <-- WIN
+  gpt-2:value                          1.0603x [1.0184, 1.0723]  (  74.77ms ->   70.42ms) HWM: 34.3-> 31.7MiB  <-- WIN
+  gpt-2:st                             1.1621x [1.1438, 1.1648]  (  10.83ms ->    9.35ms) HWM: 28.7-> 24.7MiB  <-- WIN
+  gpt-2:st_create                      1.0473x [1.0191, 1.1082]  ( 129.31ms ->  122.31ms) HWM: 28.8-> 24.7MiB  <-- WIN
+  qwen-3:json                          1.1514x [1.0587, 1.1817]  ( 449.97ms ->  395.24ms) HWM:116.3-> 99.0MiB  <-- WIN
+  qwen-3:value                         1.0592x [1.0517, 1.0628]  ( 394.77ms ->  372.70ms) HWM:170.3->151.3MiB  <-- WIN
+  qwen-3:st                            1.6900x [1.6713, 1.7267]  (  52.73ms ->   30.98ms) HWM:115.9-> 99.6MiB  <-- WIN
+  qwen-3:st_create                     1.0525x [1.0156, 1.0557]  ( 580.07ms ->  555.48ms) HWM:116.0-> 99.5MiB  <-- WIN
+  gpt-oss:json                         1.1543x [1.0539, 1.1661]  (1018.03ms ->  892.40ms) HWM:248.5->208.7MiB  <-- WIN
+  gpt-oss:value                        1.0070x [0.9361, 1.0492]  ( 834.28ms ->  829.47ms) HWM:382.7->354.3MiB
+  gpt-oss:st                           1.1278x [1.1019, 1.1854]  (  67.89ms ->   60.51ms) HWM:250.6->185.9MiB  <-- WIN
+  gpt-oss:st_create                    1.0339x [1.0140, 1.0661]  (1301.67ms -> 1256.19ms) HWM:250.4->185.6MiB
+  gemma-3:json                         1.0509x [0.9997, 1.1382]  (1308.74ms -> 1249.72ms) HWM:294.6->283.3MiB
+  gemma-3:value                        0.9970x [0.9710, 1.0288]  (1126.91ms -> 1126.60ms) HWM:458.8->443.1MiB
+  gemma-3:st                           1.1381x [1.1114, 1.1544]  (  84.68ms ->   74.92ms) HWM:302.8->241.6MiB  <-- WIN
+  gemma-3:st_create                    1.0308x [0.9989, 1.1056]  (1684.92ms -> 1634.60ms) HWM:303.1->241.7MiB
+  t5-base:json                         0.9773x [0.9521, 1.0693]  (  73.39ms ->   74.27ms) HWM: 26.6-> 26.6MiB
+  t5-base:value                        1.0438x [1.0266, 1.1236]  (  65.90ms ->   62.58ms) HWM: 30.5-> 30.6MiB  <-- WIN
+  t5-base:st                           1.0006x [0.9659, 1.0365]  (  60.94ms ->   60.83ms) HWM: 25.2-> 24.9MiB
+  t5-base:st_create                    0.9975x [0.9272, 1.0739]  (  97.50ms ->   97.53ms) HWM: 25.0-> 23.8MiB
+=== LOAD AGGREGATE: 1.0865x [95% CI: 1.0661, 1.1058] ===
+  Steady-state model RSS (delta_rss_kib / hwm_kib):
+    gpt-2        delta:   17.0 ->   16.0 MiB (-0.95 MiB) | HWM:   26.5 ->   24.0 MiB
+    qwen-3       delta:   78.3 ->   54.6 MiB (-23.73 MiB) | HWM:  116.2 ->   92.7 MiB
+    gpt-oss      delta:  178.4 ->  135.8 MiB (-42.62 MiB) | HWM:  248.6 ->  206.0 MiB
+    gemma-3      delta:  178.1 ->  147.8 MiB (-30.26 MiB) | HWM:  294.5 ->  264.3 MiB
+    t5-base      delta:   14.6 ->   14.7 MiB (+0.05 MiB) | HWM:   24.6 ->   24.7 MiB
+  Binary size: 6.327 MiB -> 6.322 MiB (-5.1 KiB)

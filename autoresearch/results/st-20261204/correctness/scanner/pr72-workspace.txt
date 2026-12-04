@@ -1,0 +1,6 @@
+test pre_tokenizers::scanner::mask_scanner::unicode_scanner_masks_match_across_x86_isas ... ok
+test pre_tokenizers::scanner::tests::unicode_properties_match_hugging_face ... ok
+test result: ok. 208 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 25.71s
+test result: ok. 44 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 444.86s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

@@ -1,0 +1,94 @@
+{
+  "gpt-oss-isolated": {
+    "source": "historical benchmark stdout (byte-for-byte), with companion harness body (paths parameterized; isolated runner overrides child environment keys)",
+    "original_stdout_sha256": "1dc94b6971407ebe4721675f777b0e3cd3fc180c858bdd05ec402d1471491ca1",
+    "original_command_sha256": "d6e83aaf202bfa31722f08942bfaa834e038631011c045826ac49b7431ecd0e8",
+    "original_exit_code": 0
+  },
+  "four-model-rotating": {
+    "source": "historical benchmark stdout (byte-for-byte), with companion harness body (paths parameterized; isolated runner overrides child environment keys)",
+    "original_stdout_sha256": "96861559c6f522dd00358543682b1d7364e614c2754657270f4d45685219fef2",
+    "original_command_sha256": "a9e540f08396d72eab9f06ca5a44a45e0bf92b4cb7369c6223c5bfe8c4cac0fb",
+    "original_exit_code": 0
+  },
+  "repeated-input": {
+    "source": "historical benchmark stdout (byte-for-byte), with companion harness body (paths parameterized; isolated runner overrides child environment keys)",
+    "original_stdout_sha256": "d2da4ac4bfd3bf08d93f1ccd5fd6d449000a061e1cdca97ea68f06131496c71a",
+    "original_command_sha256": "062abb9c8946b2cdf9882ae188380369f71e8da4511c33b06e95d424fe980b1d",
+    "original_exit_code": 0
+  },
+  "five-model-preliminary": {
+    "source": "Historical stdout with five truncated local-path excerpts redacted from parser diagnostics; numerical rows unchanged. Original and archived hashes recorded separately. Companion script uses parameterized paths.",
+    "original_stdout_sha256": "1995ba9cacb39f1d7c8e2f2ad9486a539586e7975ecc0dca57eb2bb23607073c",
+    "original_command_sha256": "1738bb1a651b86a296d909bd86bb7fd27d1e4cc50a273a691287801179a7960d",
+    "original_exit_code": 0,
+    "archived_stdout_sha256": "f1fca69aed783fbd9e8033e9d62ed79bc2edd02de9284826833e0cab33b3ca82"
+  },
+  "wave1-profile-f6b1afcd.txt": {
+    "source": "original text log; archive starts at first PROFILE, build chatter omitted",
+    "original_log_sha256": "ffe2ee50d785065eb0b9360e4750228474867dd3406da244baed92159080a698",
+    "workloads": 38
+  },
+  "wave2-profile-86dcfea1.txt": {
+    "source": "original text log; archive starts at first PROFILE, build chatter omitted",
+    "original_log_sha256": "218cc6c06cfa8f95fbfc6dd096f37bf04446c3cf5ff4514ba60d9bf1b44c0d25",
+    "workloads": 38
+  },
+  "profiles/workloads.rs": {
+    "source": "profiler source found at audit; input root parameterized; not a standalone repro",
+    "original_sha256": "fb63df19e353ba4064bb3c363addcfd93f4b15aa95ee897f06337d7785ad3de9"
+  },
+  "wheel": {
+    "local_build_head": "7f0433c41971f8870f8492a14c97b6ee5ee49aef",
+    "main": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+    "common_tree": "7c516ed0b37e742a2bca48882b75e6e6c7864f83",
+    "wheel_sha256": "c91ec718acea39d355f622d6c786b2b438ee04673c21c8234c0190daa85ae21a",
+    "installed_so_sha256": "a37f0de0ac353f3d90f9ad787fb9e0ac11ab3af3a749d6cdc712bdcacd7c1bbf",
+    "local_build_head_is_ancestor_of_main": false
+  },
+  "inputs_at_audit_not_runtime_attestation": {
+    "enwik8.txt": "2b49720ec4d78c3c9fabaee6e4179a5e997302b3a70029f30f2d582218c024a8",
+    "gpt-2.json": "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6",
+    "gpt-oss.json": "0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3",
+    "qwen-3.json": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "deepseek-v3-2.json": "cd050be35cae877f8f0aa847f45aa87e23835a56ca32b29b28545597852784e5",
+    "t5-base.json": "d2acde0d8d71dd30a711834b07781b9c89feaac33fd332f60507699282740066",
+    "gemma-3.json": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795"
+  },
+  "installed_libraries_at_audit": {
+    "fastokens 0.3.7": {
+      "_native.abi3.so": "1d5bbf8410f73da3ed8821682586dfed55ce1783a5c8a1b00e1e023c34bfe8d5"
+    },
+    "gigatoken 0.11.0": {
+      "gigatoken_rs.abi3.so": "b2acb2252bb342496d2921123caaa3e4f4be45c285d7875e4c20fa0312cdaf4d"
+    },
+    "kitoken 0.11.1": {
+      "kitoken.abi3.so": "a3c9b8a248e5b1a1d590ef35f876c56db1777f4af46446b8b7d4c989635f99fd"
+    },
+    "rs_bpe 0.1.0": {
+      "bpe.cpython-312-x86_64-linux-gnu.so": "873315162f3c50c6c458c7bd629345131b866d0b2888c61c7ac2df932cfd333f"
+    },
+    "tiktoken 0.14.0": {
+      "_tiktoken.cpython-312-x86_64-linux-gnu.so": "889c237c20a61bb52155821a8184989920850905f2dc1716245fd222f498e8c5"
+    },
+    "tokenizers 1.0.0rc5": {
+      "tokenizers.abi3.so": "202857b646adb1298bcd8addac262bd0e84f4a1ec0bce50f92b62f77b55934f6"
+    },
+    "tokenizers 0.23.3": {
+      "tokenizers.abi3.so": "4b1458a379296762a034d3bc89299c0c35b4eefb0577acca922f481b262c65a1"
+    }
+  },
+  "research_source_checkouts_at_audit_not_wheel_build_revisions": {
+    "https://github.com/crusoecloud/fastokens": "3f087c5eb9c8fbb3035b93acdef0ed61c3a361f8",
+    "https://github.com/marcelroed/gigatoken.git": "cd5ee648c6202f9e51ac75a2bf9d86cb68d9ba67",
+    "https://github.com/Systemcluster/kitoken.git": "1aabcaf30ca4683ab3f53eeb0be61fed1862e8ce",
+    "https://github.com/github/rust-gems.git": "f8f43ad7e7684dc70575b105e03fb01e3832d28c",
+    "https://github.com/openai/tiktoken.git": "79dc2c0533685b893616c78160b5d9e40876e724",
+    "https://github.com/huggingface/tokenizers.git": "eb54de2e42f655d90796a87e871e63a1a92ae71f"
+  },
+  "static_review_inputs": {
+    "competitor-study.md": "f0d8efaf0aad809dd271905ead7cfded3e703fd6350dfe7e2afc995aa738a7e0",
+    "papers-and-algorithms.md": "63f58eb0b283c88425f5799e6ff001076fd3bae9ce04a8d8e7e0216da040cf2b",
+    "pr-audit-and-hotpaths.md": "e8a5cec2e4c338e4fe54725924a857d236d2cff10ba8e68f9efa11dc6eb6d56d"
+  }
+}

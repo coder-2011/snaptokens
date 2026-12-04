@@ -1,0 +1,6 @@
+scalar 128                   6.22 allocs      2142.48 bytes
+scalar 64K                   6.73 allocs    481353.60 bytes
+Unicode scalar               6.55 allocs    168297.20 bytes
+pair 2x32K                  17.10 allocs    672390.40 bytes
+pair batch 32x2x512        303.10 allocs    320148.40 bytes
+from_json_str           785939.67 allocs 182566380.00 bytes

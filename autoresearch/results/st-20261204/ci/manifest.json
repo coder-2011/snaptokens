@@ -1,0 +1,40 @@
+{
+  "host": "Ubuntu 24.04, native header/typecheck probe",
+  "wrapper_revision": "c1537a9612e73a40626d1f58062090d71849fe35",
+  "iree_revision": "205b17f142756058f731f2a14d010ca4ae2d6d2c",
+  "results": [
+    {
+      "bindgen": "0.71.1",
+      "libclang": 21,
+      "bindings_sha256": "5960329105505d82256fb8603412429c6a71411e3deafe3440b9ffcff32eba73",
+      "allocator_typecheck": "pass"
+    },
+    {
+      "bindgen": "0.71.1",
+      "libclang": 22,
+      "bindings_sha256": "6fa63fad3d4a9284736e5a5c4e6e6e27bb9efdfd016c17194610a8b93ee7078b",
+      "allocator_typecheck": "fail"
+    },
+    {
+      "bindgen": "0.72.1",
+      "libclang": 21,
+      "bindings_sha256": "981a676f931d7b21e5b175e4a0dcb1a5c832b2098ec9e936942ca1a71224b880",
+      "allocator_typecheck": "pass"
+    },
+    {
+      "bindgen": "0.72.1",
+      "libclang": 22,
+      "bindings_sha256": "981a676f931d7b21e5b175e4a0dcb1a5c832b2098ec9e936942ca1a71224b880",
+      "allocator_typecheck": "pass"
+    }
+  ],
+  "input_hashes": {
+    "bindings.sha256": "99392af988c552b1cd4c88bb89704aaef3e8c9a6fbb59a324a0e64456e80acd0",
+    "old22-errors.txt": "30fed8e6b6b8e0ad20cee9267898b81df4c2c6312242d455dffd01c42b4162df",
+    "wrapper.h": "c59dfc4689df50a10ba297a916244b70203c68deba81df5fcb9a5cf6c339f575",
+    "fullprobe.py": "bc2d9cd7c4206da907f906b56093ca2f1ca055936c2dc75435fd01d5537bf83c",
+    "fixed/src/main.rs": "d0fdf681a15b3e5753097e6b60de5a73369202ba11d6f19baf6ae1431420c429",
+    "fixed/Cargo.lock": "9672826f361cec2e91cfe515e2470f906d749bd4a823ebab8d487d68acd9d02b"
+  },
+  "notes": "Errors are original compiler output with two environment paths redacted. No elapsed time or interval. Hashes identify original files, not the redacted copy. Generated bindings and full historical runner image are not distributed here."
+}

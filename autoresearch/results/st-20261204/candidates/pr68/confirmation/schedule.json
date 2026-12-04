@@ -1,0 +1,59 @@
+{
+  "note": "Selected original driver statements; models assignment extracted from a longer line. Smoke 2/model; measurement 3 chunks \u00d7 4 seeds/model. Each quartet is four arm visits.",
+  "scripts": [
+    {
+      "source": "study.py",
+      "original_sha256": "bd224cb0959379fc66e13b812c190def991005976c494045c5b3decb0b83ac46",
+      "excerpts": [
+        {
+          "line": 3,
+          "text": "models=['gemma-3','t5-base']"
+        },
+        {
+          "line": 6,
+          "text": "stage=sys.argv[1];count=2 if stage=='smoke' else 12; out=open(r/(stage+'.jsonl'),'x',buffering=1)"
+        },
+        {
+          "line": 11,
+          "text": "for i in range(count):"
+        },
+        {
+          "line": 12,
+          "text": " for mod in (models if i%2==0 else models[::-1]):"
+        }
+      ]
+    },
+    {
+      "source": "drive.sh",
+      "original_sha256": "8e5e752cd86f280dd7f7df46f88658f777cce0044c3f363d871811d8a406dc1b",
+      "excerpts": [
+        {
+          "line": 3,
+          "text": "cd \"$(dirname \"$0\")\"; for k in 0 1 2; do flock -w 1800 /tmp/cargo-build.lock timeout 300 python3 -u measure.py main $k; done"
+        }
+      ]
+    },
+    {
+      "source": "measure.py",
+      "original_sha256": "8be455a7f912ba915a01f973a9908651f40904e308b86dcf16aedaec03d83dac",
+      "excerpts": [
+        {
+          "line": 3,
+          "text": "models=['gemma-3','t5-base']"
+        },
+        {
+          "line": 6,
+          "text": "stage=sys.argv[1];count=2 if stage=='smoke' else 12; chunk=int(sys.argv[2]);out=open(r/(stage+str(chunk)+'.jsonl'),'x',buffering=1)"
+        },
+        {
+          "line": 11,
+          "text": "for i in range(chunk*4,chunk*4+4):"
+        },
+        {
+          "line": 12,
+          "text": " for mod in (models if i%2==0 else models[::-1]):"
+        }
+      ]
+    }
+  ]
+}

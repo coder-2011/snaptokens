@@ -1,0 +1,15 @@
+deepseek-r1 pass cumulative=716
+deepseek-v3-2 pass cumulative=1432
+gemma-3 pass cumulative=2160
+glm-4-7 pass cumulative=2884
+gpt-2 pass cumulative=3608
+gpt-oss pass cumulative=4332
+llama-3 pass cumulative=5060
+minimax-m2-1 pass cumulative=5784
+mistral-nemo pass cumulative=6512
+nemotron-3 pass cumulative=7236
+phi-4-mini pass cumulative=7960
+qwen-2-5 pass cumulative=8684
+qwen-3 pass cumulative=9408
+t5-base pass cumulative=10128
+checks=10128

@@ -1,0 +1,2 @@
+gemma-3 40 2 True
+quiet budget exhausted

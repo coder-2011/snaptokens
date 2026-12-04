@@ -1,0 +1,31 @@
+verify deepseek-r1 ... OK
+verify deepseek-v3-2 ... OK
+verify gemma-3 ... OK
+verify glm-4-7 ... OK
+verify gpt-2 ... OK
+verify gpt-oss ... OK
+verify llama-3 ... OK
+verify minimax-m2-1 ... OK
+verify mistral-nemo ... OK
+verify nemotron-3 ... OK
+verify phi-4-mini ... OK
+verify qwen-2-5 ... OK
+verify qwen-3 ... OK
+verify t5-base ... OK
+>>> Suite: encode_fast (pairs=4, rounds=3)
+  gpt-2:scalar_140                     0.9518x [0.7931, 1.0412]  (   7.02ms ->    7.31ms) HWM:118.9->118.8MiB
+  gpt-2:scalar_64k                     1.1227x [0.8623, 1.3442]  (  22.74ms ->   19.77ms) HWM:119.6->208.4MiB
+  gpt-2:batch32_140                    0.5728x [0.5501, 0.5850]  (   5.96ms ->   10.24ms) HWM:119.8->208.7MiB  <-- REGRESSION!
+  gpt-2:ragged512_140                  1.3202x [1.1873, 1.4532]  (  12.74ms ->    9.33ms) HWM:208.9->209.2MiB  <-- WIN
+  gpt-2:ragged1_64k                    0.6638x [0.4543, 0.7264]  (  10.24ms ->   15.42ms) HWM:208.9->209.9MiB  <-- REGRESSION!
+  gpt-2:ragged1_1m                     1.5533x [1.4341, 1.6134]  (  33.62ms ->   21.49ms) HWM:211.4->213.2MiB  <-- WIN
+  gpt-2:cold_novel                     1.2057x [1.1354, 1.2527]  (  17.11ms ->   14.47ms) HWM:220.4->223.3MiB  <-- WIN
+  qwen-3:scalar_140                    1.0172x [1.0072, 1.0322]  (   8.08ms ->    7.94ms) HWM:136.9->137.0MiB
+  qwen-3:scalar_64k                    1.3791x [1.3518, 1.4810]  (  30.81ms ->   22.19ms) HWM:136.9->223.1MiB  <-- WIN
+  qwen-3:batch32_140                   0.5987x [0.5728, 0.6055]  (   6.66ms ->   11.13ms) HWM:136.9->223.5MiB  <-- REGRESSION!
+  qwen-3:ragged512_140                 1.3890x [1.3008, 1.5371]  (  14.97ms ->   10.28ms) HWM:223.8->224.2MiB  <-- WIN
+  qwen-3:ragged1_64k                   0.7203x [0.6739, 0.7308]  (  12.67ms ->   17.80ms) HWM:223.8->224.7MiB  <-- REGRESSION!
+  qwen-3:ragged1_1m                    1.8466x [1.7125, 1.9424]  (  42.67ms ->   22.41ms) HWM:226.5->228.5MiB  <-- WIN
+  qwen-3:ragged1_1m_markup             1.7829x [1.6902, 2.1214]  (  43.32ms ->   23.87ms) HWM:228.0->231.2MiB  <-- WIN
+  qwen-3:ragged1_1m_added              1.6649x [1.4800, 1.7873]  (  23.65ms ->   14.73ms) HWM:349.3->354.3MiB  <-- WIN
+  qwen-3:cold_novel                    1.3167x [1.1876, 1.5488]  (  19.59ms ->   14.96ms) HWM:349.3->354.3MiB  <-- WIN
