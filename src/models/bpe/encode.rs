@@ -2,12 +2,14 @@ use std::{borrow::Cow, ops::Range};
 
 use rayon::prelude::*;
 
-use super::{BigramBridgeTable, Bpe, EncodeStream};
+use super::{BigramBridgeTable, Bpe, CharReplace, EncodeStream, PieceText};
 use crate::{
     Error, Normalizer, Tokenizer,
     added_tokens::{AddedTokens, Segment},
     pre_tokenized::{self, PreTokenizedString, Split as PtSplit},
-    pre_tokenizers::{ByteLevel, FusedSplits, PreTokenizer, forced_piece_end_ranges_with},
+    pre_tokenizers::{
+        ByteLevel, FusedPieceSink, FusedSplits, PreTokenizer, forced_piece_end_ranges_with,
+    },
 };
 
 type FusedRaggedEncode = Option<(Vec<u32>, Vec<usize>)>;
@@ -28,7 +30,7 @@ impl Tokenizer {
         use_parallel_cache: bool,
     ) -> Result<Option<Vec<u32>>, Error> {
         let Some(fused_byte_level) = self.fused_byte_level() else {
-            return Ok(None);
+            return self.try_encode_fused_replaced(input, use_parallel_cache);
         };
         const SINGLE_DOC_BYTES_PER_PART: usize = 64 * 1024;
         if input.len() >= SINGLE_DOC_BYTES_PER_PART * 2
@@ -89,7 +91,7 @@ impl Tokenizer {
             return Ok(None);
         }
         let Some(fused_byte_level) = self.fused_byte_level() else {
-            return Ok(None);
+            return self.try_encode_fused_replaced_ragged(inputs);
         };
         let total_bytes = inputs
             .iter()
@@ -228,6 +230,205 @@ impl Tokenizer {
             }
             _ => Ok(None),
         }
+    }
+
+    // SentencePiece-style BPE such as Gemma: `Replace(" " -> "▁")` or no normalizer, and no
+    // pre-tokenizer or a literal Split that can never match the replaced text. Such a model sees
+    // each added-token-free span whole, so its pieces are the spans cut at unbridgeable bigrams.
+    fn fused_replaced(&self) -> Option<FusedReplaced<'_>> {
+        let bpe = self.model.bpe()?;
+        let table = bpe.bigram_bridge_table()?;
+        let replace = match &self.normalizer {
+            None => None,
+            Some(Normalizer::Replace(replace)) => {
+                let (needle, content) = replace.literal_parts()?;
+                let &[from] = needle.as_bytes() else {
+                    return None;
+                };
+                let mut chars = content.chars();
+                let (Some(to), None) = (chars.next(), chars.next()) else {
+                    return None;
+                };
+                if to == char::from(from) {
+                    return None;
+                }
+                Some(CharReplace { from, to })
+            }
+            Some(_) => return None,
+        };
+        match &self.pre_tokenizer {
+            None => {}
+            // Normalized text no longer contains the replaced byte, so such a literal never matches.
+            Some(PreTokenizer::Split(split)) => {
+                let literal = split.non_inverted_literal()?;
+                if !replace.is_some_and(|replace| literal.as_bytes().contains(&replace.from)) {
+                    return None;
+                }
+            }
+            Some(_) => return None,
+        }
+        if self
+            .added_tokens
+            .as_ref()
+            .is_some_and(AddedTokens::has_normalized)
+        {
+            return None;
+        }
+        bpe.replaced_cache_id(replace)?;
+        Some(FusedReplaced {
+            bpe,
+            table,
+            ends: ReplacedEnds::new(replace),
+            replace,
+        })
+    }
+
+    fn try_encode_fused_replaced(
+        &self,
+        input: &str,
+        use_parallel_cache: bool,
+    ) -> Result<Option<Vec<u32>>, Error> {
+        let Some(fused) = self.fused_replaced() else {
+            return Ok(None);
+        };
+        const SINGLE_DOC_BYTES_PER_PART: usize = 64 * 1024;
+        let parts = (input.len() / SINGLE_DOC_BYTES_PER_PART)
+            .min(rayon::current_num_threads())
+            .min(crate::WIDE_BATCH_TASKS);
+        if parts >= 2
+            && pre_tokenized::inner_parallelism_enabled()
+            && let Some(ranges) = self.replaced_partition_ranges(&fused, input, parts)
+        {
+            return encode_partitions_with(
+                fused.bpe,
+                input,
+                ranges,
+                PieceText::Replaced(fused.replace),
+                |part, stream| {
+                    self.stream_fused_replaced(part, &fused, stream);
+                    Ok(())
+                },
+            )
+            .map(Some);
+        }
+        let mut ids = Vec::new();
+        fused.bpe.append_scanned_ids(
+            input.len(),
+            &mut ids,
+            use_parallel_cache,
+            PieceText::Replaced(fused.replace),
+            |stream| {
+                self.stream_fused_replaced(input, &fused, stream);
+                Ok(())
+            },
+        )?;
+        Ok(Some(ids))
+    }
+
+    // A forced `L | W` cut that is also an unbridgeable bigram ends a piece in both the whole
+    // text and its parts; the added-token check keeps the segmentation identical.
+    fn replaced_partition_ranges(
+        &self,
+        fused: &FusedReplaced<'_>,
+        input: &str,
+        parts: usize,
+    ) -> Option<Vec<Range<usize>>> {
+        let bytes = input.as_bytes();
+        forced_piece_end_ranges_with(input, parts, |cut| {
+            fused.ends.is_cut(fused.table, bytes[cut - 1], bytes[cut])
+                && self.is_safe_forced_cut(input, cut, true, false)
+        })
+    }
+
+    fn try_encode_fused_replaced_ragged<S: AsRef<str> + Sync>(
+        &self,
+        inputs: &[S],
+    ) -> Result<FusedRaggedEncode, Error> {
+        if let [input] = inputs {
+            return Ok(self
+                .try_encode_fused_replaced(input.as_ref(), false)?
+                .map(|ids| {
+                    let length = ids.len();
+                    (ids, vec![length])
+                }));
+        }
+        let Some(fused) = self.fused_replaced() else {
+            return Ok(None);
+        };
+        let total_bytes = inputs
+            .iter()
+            .map(|input| input.as_ref().len())
+            .sum::<usize>();
+        let use_parallel_cache =
+            inputs.len() > 2 && total_bytes >= crate::PARALLEL_CACHE_BATCH_BYTES;
+        let encode_chunk = |chunk: &[S]| {
+            let chunk_bytes = chunk
+                .iter()
+                .map(|input| input.as_ref().len())
+                .sum::<usize>();
+            let mut ids = Vec::new();
+            let mut lengths = Vec::with_capacity(chunk.len());
+            fused.bpe.append_scanned_ids(
+                chunk_bytes,
+                &mut ids,
+                use_parallel_cache,
+                PieceText::Replaced(fused.replace),
+                |stream| {
+                    let mut start = 0;
+                    for input in chunk {
+                        self.stream_fused_replaced(input.as_ref(), &fused, stream);
+                        let end = stream.output_len()?;
+                        lengths.push(end - start);
+                        start = end;
+                    }
+                    Ok(())
+                },
+            )?;
+            Ok::<_, Error>((ids, lengths))
+        };
+
+        let parallel_bytes =
+            crate::PARALLEL_BATCH_BYTES_PER_THREAD.saturating_mul(rayon::current_num_threads());
+        if inputs.len() < 3 || total_bytes <= parallel_bytes {
+            return encode_chunk(inputs).map(Some);
+        }
+        let workers = inputs.len().min(rayon::current_num_threads());
+        let chunk_size = inputs
+            .len()
+            .div_ceil(workers * crate::RAGGED_CHUNKS_PER_WORKER);
+        let chunks = inputs
+            .par_chunks(chunk_size)
+            .map(encode_chunk)
+            .collect::<Result<Vec<_>, Error>>()?;
+        let token_count = chunks.iter().map(|(ids, _)| ids.len()).sum();
+        let mut ids = Vec::with_capacity(token_count);
+        let mut lengths = Vec::with_capacity(inputs.len());
+        for (chunk_ids, chunk_lengths) in chunks {
+            ids.extend(chunk_ids);
+            lengths.extend(chunk_lengths);
+        }
+        Ok(Some((ids, lengths)))
+    }
+
+    fn stream_fused_replaced(
+        &self,
+        input: &str,
+        fused: &FusedReplaced<'_>,
+        stream: &mut EncodeStream<'_>,
+    ) {
+        // The lane has no normalized added tokens, so raw-text matches are the only ones.
+        if let Some(added_tokens) = &self.added_tokens
+            && added_tokens.has_candidate(input)
+        {
+            added_tokens.for_each_non_normalized_segment(input, |segment| match segment {
+                Segment::Token(id) => stream.push_id(id),
+                Segment::Text(text) => {
+                    stream_unbridgeable_pieces(text, fused.table, fused.ends, stream)
+                }
+            });
+            return;
+        }
+        stream_unbridgeable_pieces(input, fused.table, fused.ends, stream);
     }
 
     fn is_safe_forced_cut(
@@ -573,16 +774,109 @@ fn encode_partitions(
     ranges: Vec<Range<usize>>,
     scan: impl Fn(&str, &mut EncodeStream<'_>) -> Result<(), Error> + Sync,
 ) -> Result<Vec<u32>, Error> {
+    encode_partitions_with(bpe, input, ranges, PieceText::ByteLevel, scan)
+}
+
+fn encode_partitions_with(
+    bpe: &Bpe,
+    input: &str,
+    ranges: Vec<Range<usize>>,
+    text: PieceText,
+    scan: impl Fn(&str, &mut EncodeStream<'_>) -> Result<(), Error> + Sync,
+) -> Result<Vec<u32>, Error> {
     let parts = ranges
         .into_par_iter()
         .map(|range| {
             let part = &input[range];
             let mut ids = Vec::with_capacity(crate::output_capacity(part.len()));
-            bpe.append_scanned_bpe_ids("", &mut ids, true, |stream| scan(part, stream))?;
+            bpe.append_scanned_ids(0, &mut ids, true, text, |stream| scan(part, stream))?;
             Ok(ids)
         })
         .collect::<Result<Vec<_>, Error>>()?;
     Ok(parts.concat())
+}
+
+struct FusedReplaced<'a> {
+    bpe: &'a Bpe,
+    table: &'a BigramBridgeTable,
+    ends: ReplacedEnds,
+    replace: Option<CharReplace>,
+}
+
+/// The first and last normalized bytes of each raw character boundary byte.
+#[derive(Clone, Copy)]
+struct ReplacedEnds {
+    from: u8,
+    first: u8,
+    last: u8,
+}
+
+impl ReplacedEnds {
+    fn new(replace: Option<CharReplace>) -> Self {
+        // Without a replacement every byte maps to itself.
+        let Some(CharReplace { from, to }) = replace else {
+            return Self {
+                from: 0,
+                first: 0,
+                last: 0,
+            };
+        };
+        let mut utf8 = [0u8; 4];
+        let to = to.encode_utf8(&mut utf8).as_bytes();
+        Self {
+            from,
+            first: to[0],
+            last: to[to.len() - 1],
+        }
+    }
+
+    // Whether normalized text splits before raw byte `cur`. The replacement is one whole
+    // character, so its inner bytes are continuations and never end a piece.
+    #[inline(always)]
+    fn is_cut(self, table: &BigramBridgeTable, prev: u8, cur: u8) -> bool {
+        let last = if prev == self.from { self.last } else { prev };
+        let first = if cur == self.from { self.first } else { cur };
+        ((cur & 0xC0) != 0x80) & !table.is_bridgeable(last, first)
+    }
+}
+
+// Emits the pieces `split_on_unbridgeable_bigrams` would produce for the normalized text,
+// as raw ranges of `text`, building each 64-byte block's piece ends without branches.
+fn stream_unbridgeable_pieces(
+    text: &str,
+    table: &BigramBridgeTable,
+    ends: ReplacedEnds,
+    sink: &mut impl FusedPieceSink,
+) {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return;
+    }
+    let mut start = 0;
+    // Bit `j` of a block's mask marks a piece end at `base + j`, between two bytes.
+    let mut base = 1;
+    while base + 64 <= bytes.len() {
+        let block: &[u8; 65] = bytes[base - 1..base + 64].try_into().unwrap();
+        let mut mask = 0u64;
+        for j in 0..64 {
+            mask |= u64::from(ends.is_cut(table, block[j], block[j + 1])) << j;
+        }
+        if mask != 0 {
+            // SAFETY: every end is a char boundary inside `text`, past the previous end.
+            unsafe { sink.push_mask(text, base, &mut start, mask) };
+        }
+        base += 64;
+    }
+    let mut mask = 0u64;
+    for index in base..bytes.len() {
+        mask |= u64::from(ends.is_cut(table, bytes[index - 1], bytes[index])) << (index - base);
+    }
+    if mask != 0 {
+        // SAFETY: as above; the tail block holds fewer than 64 ends.
+        unsafe { sink.push_mask(text, base, &mut start, mask) };
+    }
+    // SAFETY: `start` is a char boundary before the end of the non-empty `text`.
+    unsafe { sink.push_piece(text, start, bytes.len()) };
 }
 
 fn split_on_unbridgeable_bigrams(pts: &mut PreTokenizedString, bigram_table: &BigramBridgeTable) {
@@ -624,6 +918,10 @@ fn split_on_unbridgeable_bigrams(pts: &mut PreTokenizedString, bigram_table: &Bi
 mod tests {
     use serde_json::{Value, json};
 
+    use super::{
+        CharReplace, FusedPieceSink, PreTokenizedString, ReplacedEnds,
+        split_on_unbridgeable_bigrams, stream_unbridgeable_pieces,
+    };
     use crate::{Tokenizer, pre_tokenized};
 
     // Mistral Nemo's pre-tokenizer pattern.
@@ -932,6 +1230,271 @@ mod tests {
             );
             assert_eq!(ragged_ids, expected, "ragged special={add_special_tokens}");
             assert_eq!(ragged_lens, vec![expected.len()]);
+        }
+    }
+
+    fn sentencepiece_config(normalizer: Value, pre_tokenizer: Value) -> Value {
+        let mut vocab = serde_json::Map::new();
+        for token in ["<unk>", "<bos>", "<eos>", "<ls>", "\n"] {
+            vocab.insert(token.into(), json!(vocab.len()));
+        }
+        for byte in 0..=255u8 {
+            vocab.insert(format!("<0x{byte:02X}>"), json!(vocab.len()));
+        }
+        let pieces = [
+            "▁",
+            "a",
+            "b",
+            "e",
+            "h",
+            "t",
+            "q",
+            "x",
+            ".",
+            ",",
+            "中",
+            "🦀",
+            "▁t",
+            "▁th",
+            "▁the",
+            "th",
+            "he",
+            "▁a",
+            "ab",
+            "▁▁",
+            "▁▁▁▁",
+            "a.",
+            "▁x",
+            "xx",
+            "xxxx",
+            "xxxxxxxx",
+            "▁xxxxxxxx",
+            "▁xxxxxxxxxxxxxxxx",
+        ];
+        for piece in pieces {
+            vocab.insert(piece.into(), json!(vocab.len()));
+        }
+        let merges = [
+            ("▁", "t"),
+            ("▁t", "h"),
+            ("▁th", "e"),
+            ("t", "h"),
+            ("h", "e"),
+            ("▁", "a"),
+            ("a", "b"),
+            ("▁", "▁"),
+            ("▁▁", "▁▁"),
+            ("a", "."),
+            ("▁", "x"),
+            ("x", "x"),
+            ("xx", "xx"),
+            ("xxxx", "xxxx"),
+            ("▁", "xxxxxxxx"),
+            ("▁xxxxxxxx", "xxxxxxxx"),
+        ];
+        let merges: Vec<_> = merges
+            .iter()
+            .filter(|&&(left, right)| {
+                [left, right, &format!("{left}{right}")]
+                    .iter()
+                    .all(|token| vocab.contains_key(*token))
+            })
+            .map(|(left, right)| format!("{left} {right}"))
+            .collect();
+        let added = |id: u32, content: &str, special: bool, lstrip: bool| {
+            json!({"id": id, "content": content, "single_word": false, "lstrip": lstrip,
+                   "rstrip": false, "normalized": false, "special": special})
+        };
+        let marker_run = vocab["▁▁"].as_u64().unwrap() as u32;
+        json!({
+            "added_tokens": [
+                added(1, "<bos>", true, false),
+                added(2, "<eos>", true, false),
+                added(3, "<ls>", false, true),
+                added(4, "\n", false, false),
+                added(marker_run, "▁▁", false, false),
+            ],
+            "normalizer": normalizer,
+            "pre_tokenizer": pre_tokenizer,
+            "post_processor": {
+                "type": "TemplateProcessing",
+                "single": [{"SpecialToken": {"id": "<bos>", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}],
+                "pair": [{"Sequence": {"id": "A", "type_id": 0}}, {"Sequence": {"id": "B", "type_id": 1}}],
+                "special_tokens": {"<bos>": {"id": "<bos>", "ids": [1], "tokens": ["<bos>"]}}
+            },
+            "model": {
+                "type": "BPE", "unk_token": "<unk>", "fuse_unk": true, "byte_fallback": true,
+                "vocab": vocab, "merges": merges
+            }
+        })
+    }
+
+    #[test]
+    fn replaced_sentencepiece_lane_matches_hugging_face() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let replace = json!({"type": "Replace", "pattern": {"String": " "}, "content": "▁"});
+        let split = |behavior: &str, invert: bool| json!({"type": "Split", "pattern": {"String": " "}, "behavior": behavior, "invert": invert});
+        // (normalizer, pre-tokenizer, whether the fused lane applies)
+        let cases = [
+            (replace.clone(), split("MergedWithPrevious", false), true),
+            (replace.clone(), split("Isolated", false), true),
+            (replace.clone(), split("Removed", false), true),
+            (replace.clone(), Value::Null, true),
+            (Value::Null, Value::Null, true),
+            (replace.clone(), split("Removed", true), false),
+            (
+                replace.clone(),
+                json!({"type": "Split", "pattern": {"String": "x"}, "behavior": "Isolated", "invert": false}),
+                false,
+            ),
+            (
+                json!({"type": "Replace", "pattern": {"String": " "}, "content": "▁▁"}),
+                Value::Null,
+                false,
+            ),
+        ];
+        let atoms = [
+            "the",
+            " the",
+            " ",
+            "  ",
+            "    ",
+            "a",
+            "b",
+            "ab",
+            ".",
+            ",",
+            "a.",
+            "x",
+            " xxxxxxxxx",
+            "xxxxxxxxxxxxxxxxxxxx",
+            "中",
+            "é",
+            "🦀",
+            "q",
+            "\n",
+            "\n\n",
+            "\t",
+            "▁",
+            "▁▁",
+            "<eos>",
+            "<bos>",
+            " <ls>",
+            "<ls>",
+            "h",
+            "e",
+            "word ",
+            "\u{1}",
+        ];
+        let mut state = 7u64;
+        let mut document = String::new();
+        while document.len() < 200 * 1024 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            document.push_str(atoms[(state >> 33) as usize % atoms.len()]);
+        }
+        let prose = "the ab xx. a. the xxxxxxxx b <ls> q\n".repeat(6000);
+        let mut inputs: Vec<String> = [
+            "",
+            " ",
+            "  ",
+            "a",
+            "the",
+            " the the  the",
+            "xxxxxxxxxxxxxxxxxxxxxxxxx x",
+            "é中🦀 é",
+            "\n",
+            "<eos>",
+            " <ls> ",
+            "▁▁ ▁ ▁▁▁",
+            "\u{1}\u{7f}",
+            "a.b,c the",
+        ]
+        .map(String::from)
+        .into();
+        inputs.push(document[..4096].to_string());
+        inputs.push(document);
+        inputs.push(prose);
+
+        for (normalizer, pre_tokenizer, fused) in cases {
+            let config = sentencepiece_config(normalizer, pre_tokenizer);
+            let ours = Tokenizer::from_json(config.clone()).unwrap();
+            let reference =
+                tokenizers::Tokenizer::from_bytes(serde_json::to_vec(&config).unwrap()).unwrap();
+            assert_eq!(ours.fused_replaced().is_some(), fused, "{config:?}");
+            if let Some(lane) = ours.fused_replaced() {
+                // Both large documents take the partitioned lane on a 4-worker pool.
+                for document in &inputs[inputs.len() - 2..] {
+                    let ranges = ours.replaced_partition_ranges(&lane, document, 3).unwrap();
+                    assert_eq!(ranges.len(), 3);
+                }
+            }
+            for special in [false, true] {
+                let expected: Vec<Vec<u32>> = inputs
+                    .iter()
+                    .map(|input| {
+                        let encoding = reference.encode(input.as_str(), special).unwrap();
+                        encoding.get_ids().to_vec()
+                    })
+                    .collect();
+                for (input, ids) in inputs.iter().zip(&expected) {
+                    let prefix: String = input.chars().take(30).collect();
+                    for _ in 0..2 {
+                        assert_eq!(&ours.encode(input, special).unwrap(), ids, "{prefix:?}");
+                        let parallel = pool.install(|| ours.encode(input, special)).unwrap();
+                        assert_eq!(&parallel, ids, "partitioned {prefix:?}");
+                    }
+                }
+                let batch = pool
+                    .install(|| ours.encode_batch(&inputs, special))
+                    .unwrap();
+                assert_eq!(batch, expected);
+                let (ids, lengths) = ours.encode_batch_ragged(&inputs, special).unwrap();
+                assert_eq!(lengths, expected.iter().map(Vec::len).collect::<Vec<_>>());
+                assert_eq!(ids, expected.concat());
+            }
+        }
+    }
+
+    #[test]
+    fn unbridgeable_stream_matches_split_on_normalized_text() {
+        struct Pieces(Vec<String>);
+        impl FusedPieceSink for Pieces {
+            unsafe fn push_piece(&mut self, input: &str, start: usize, end: usize) {
+                assert!(start < end);
+                self.0.push(input[start..end].replace(' ', "▁"));
+            }
+        }
+
+        let config = sentencepiece_config(Value::Null, Value::Null);
+        let ours = Tokenizer::from_json(config).unwrap();
+        let table = ours.model.bpe().unwrap().bigram_bridge_table().unwrap();
+        let replace = Some(CharReplace {
+            from: b' ',
+            to: '▁',
+        });
+        for text in [
+            "a",
+            " ",
+            "the  ab. xx中🦀 é▁ ▁▁",
+            &"ab the x. ".repeat(40),
+            &"x".repeat(200),
+        ] {
+            let mut pieces = Pieces(Vec::new());
+            stream_unbridgeable_pieces(text, table, ReplacedEnds::new(replace), &mut pieces);
+            let normalized = text.replace(' ', "▁");
+            let mut pts = PreTokenizedString::from_text(&normalized);
+            split_on_unbridgeable_bigrams(&mut pts, table);
+            let expected: Vec<_> = pts
+                .splits()
+                .iter()
+                .map(|split| pts.split_text(split).to_string())
+                .collect();
+            assert_eq!(pieces.0, expected, "{text:?}");
         }
     }
 }

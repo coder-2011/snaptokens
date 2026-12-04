@@ -2,6 +2,7 @@ mod common;
 mod correctness;
 mod errors;
 mod extended;
+mod gemma;
 mod partition;
 mod pipeline;
 mod streaming;

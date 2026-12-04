@@ -960,11 +960,29 @@ struct FusedPiece {
 
 const _: () = assert!(std::mem::size_of::<FusedPiece>() == 24);
 
+/// One normalizer step that rewrites a single ASCII byte as one character, such as
+/// SentencePiece's `Replace(" " -> "▁")`. Every other character is left unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CharReplace {
+    pub(crate) from: u8,
+    pub(crate) to: char,
+}
+
+/// How a stream turns a raw piece into model text when its cache lookup misses.
+#[derive(Clone, Copy)]
+pub(crate) enum PieceText {
+    /// GPT-2 ByteLevel: every raw byte becomes one byte-level character.
+    ByteLevel,
+    /// Character-level BPE over the raw piece after an optional [`CharReplace`].
+    Replaced(Option<CharReplace>),
+}
+
 // Batches scanner pieces to prefetch direct-cache slots before probing them; queued keys own the input bytes.
 pub(crate) struct EncodeStream<'a> {
     model: &'a Bpe,
     cache: &'a mut FlatCache,
     out: &'a mut Vec<u32>,
+    text: PieceText,
     error: Option<String>,
     // Only the prefix before `pending_len` is initialized and read.
     pending: &'a mut [MaybeUninit<FusedPiece>; FUSED_PIECE_CAPACITY],
@@ -1050,13 +1068,13 @@ impl EncodeStream<'_> {
     fn push_long(&mut self, input: &str, start: usize, end: usize) {
         self.flush();
         if self.error.is_none()
-            && let Err(current) = self.model.append_piece_bpe_ids_cache_miss(
+            && let Err(current) = self.model.append_stream_miss(
+                self.text,
                 self.cache,
                 input,
                 start..end,
                 EMPTY_SHORT_KEY,
                 self.out,
-                false,
             )
         {
             self.error = Some(current);
@@ -1103,14 +1121,8 @@ impl EncodeStream<'_> {
                 let len = (piece.key[1] >> 56) as usize;
                 // SAFETY: the packed key came from one exact UTF-8 scanner range.
                 let input = unsafe { std::str::from_utf8_unchecked(&bytes[..len]) };
-                self.model.append_uncached_piece_bpe_ids(
-                    self.cache,
-                    input,
-                    0..len,
-                    packed,
-                    out,
-                    false,
-                )
+                self.model
+                    .append_stream_miss(self.text, self.cache, input, 0..len, packed, out)
             };
             if let Err(current) = result {
                 self.error = Some(current);
@@ -2923,29 +2935,60 @@ impl Bpe {
         use_parallel_cache: bool,
         scan: impl FnOnce(&mut EncodeStream<'_>) -> std::result::Result<(), crate::Error>,
     ) -> std::result::Result<(), crate::Error> {
+        self.append_scanned_ids(
+            input.len(),
+            out,
+            use_parallel_cache,
+            PieceText::ByteLevel,
+            scan,
+        )
+    }
+
+    /// Streams raw pieces of `input_len` input bytes whose misses `text` resolves.
+    pub(crate) fn append_scanned_ids(
+        &self,
+        input_len: usize,
+        out: &mut Vec<u32>,
+        use_parallel_cache: bool,
+        text: PieceText,
+        scan: impl FnOnce(&mut EncodeStream<'_>) -> std::result::Result<(), crate::Error>,
+    ) -> std::result::Result<(), crate::Error> {
         // A sizing hint only: every flush reserves the four lanes per piece it writes. Short
         // inputs get that flush slack up front, so their one flush does not regrow the buffer.
-        let flush_lanes = input.len().min(4 * FUSED_PIECE_CAPACITY);
-        out.reserve(crate::output_capacity(input.len()).max(flush_lanes));
+        let flush_lanes = input_len.min(4 * FUSED_PIECE_CAPACITY);
+        out.reserve(crate::output_capacity(input_len).max(flush_lanes));
 
         if use_parallel_cache {
             return TL_FUSED_PARALLEL_CACHE
-                .with(|cache| self.append_scanned_bpe_ids_with_cache(out, cache, scan));
+                .with(|cache| self.append_scanned_bpe_ids_with_cache(out, cache, text, scan));
         }
 
-        TL_FUSED_CACHE.with(|cache| self.append_scanned_bpe_ids_with_cache(out, cache, scan))
+        TL_FUSED_CACHE.with(|cache| self.append_scanned_bpe_ids_with_cache(out, cache, text, scan))
     }
 
     fn append_scanned_bpe_ids_with_cache(
         &self,
         out: &mut Vec<u32>,
         cache: &RefCell<FlatCache>,
+        text: PieceText,
         scan: impl FnOnce(&mut EncodeStream<'_>) -> std::result::Result<(), crate::Error>,
     ) -> std::result::Result<(), crate::Error> {
-        let bpe_id = self.id;
         let mut cache = cache.borrow_mut();
-        if cache.bpe_id != bpe_id {
-            self.prepare_fused_cache(&mut cache);
+        match text {
+            PieceText::ByteLevel => {
+                if cache.bpe_id != self.id {
+                    self.prepare_fused_cache(&mut cache);
+                }
+            }
+            PieceText::Replaced(replace) => {
+                let cache_id = self
+                    .replaced_cache_id(replace)
+                    .ok_or_else(|| crate::Error::Model("model ID exceeds cache key".into()))?;
+                // Raw-piece keys need no ByteLevel seeds; binding clears entries for other keys.
+                if cache.bpe_id != cache_id {
+                    cache.bind(cache_id);
+                }
+            }
         }
 
         let mut pending = MaybeUninit::<[MaybeUninit<FusedPiece>; FUSED_PIECE_CAPACITY]>::uninit();
@@ -2954,6 +2997,7 @@ impl Bpe {
             model: self,
             cache: &mut cache,
             out,
+            text,
             error: None,
             pending,
             pending_len: 0,
@@ -3051,6 +3095,95 @@ impl Bpe {
                 .insert(text.to_string(), out[start..].to_vec());
         }
         Ok(())
+    }
+
+    // Raw-piece results depend on the replacement as well as the model, so each pair binds
+    // its own cache ID. The top bit keeps them disjoint from the counter IDs ByteLevel uses.
+    pub(crate) fn replaced_cache_id(&self, replace: Option<CharReplace>) -> Option<usize> {
+        let id = u64::from(u32::try_from(self.id).ok()?);
+        let replace = match replace {
+            Some(CharReplace { from, to }) if from.is_ascii() => {
+                1 << 28 | u64::from(from) << 21 | u64::from(to)
+            }
+            Some(_) => return None,
+            None => 0,
+        };
+        usize::try_from(1 << 63 | replace << 32 | id).ok()
+    }
+
+    #[inline(always)]
+    fn append_stream_miss(
+        &self,
+        text: PieceText,
+        cache: &mut FlatCache,
+        input: &str,
+        range: std::ops::Range<usize>,
+        packed: u128,
+        out: &mut Vec<u32>,
+    ) -> Result<()> {
+        match text {
+            PieceText::ByteLevel => {
+                self.append_uncached_piece_bpe_ids(cache, input, range, packed, out, false)
+            }
+            PieceText::Replaced(replace) => {
+                self.append_uncached_replaced_piece_ids(cache, &input[range], packed, out, replace)
+            }
+        }
+    }
+
+    // Caches under the raw piece: replacing one ASCII byte is a function of the raw bytes,
+    // so a raw key determines the model text and its IDs without normalizing hits.
+    #[cold]
+    #[inline(never)]
+    fn append_uncached_replaced_piece_ids(
+        &self,
+        cache: &mut FlatCache,
+        raw: &str,
+        packed: u128,
+        out: &mut Vec<u32>,
+        replace: Option<CharReplace>,
+    ) -> Result<()> {
+        if packed == EMPTY_SHORT_KEY && cache.get_piece(raw, packed, out) {
+            return Ok(());
+        }
+        let start = out.len();
+        match replace {
+            Some(CharReplace { from, to }) if raw.as_bytes().contains(&from) => {
+                if raw.len() <= 15 {
+                    let mut buffer = [0u8; 15 * 4];
+                    let mut len = 0;
+                    for &byte in raw.as_bytes() {
+                        if byte == from {
+                            len += to.encode_utf8(&mut buffer[len..]).len();
+                        } else {
+                            buffer[len] = byte;
+                            len += 1;
+                        }
+                    }
+                    // SAFETY: replacing ASCII bytes with whole characters keeps UTF-8 valid.
+                    let text = unsafe { std::str::from_utf8_unchecked(&buffer[..len]) };
+                    self.append_model_piece_ids(text, out)?;
+                } else {
+                    let mut to_utf8 = [0u8; 4];
+                    let text = raw.replace(char::from(from), to.encode_utf8(&mut to_utf8));
+                    self.append_model_piece_ids(&text, out)?;
+                }
+            }
+            _ => self.append_model_piece_ids(raw, out)?,
+        }
+        cache.insert_piece(raw, packed, &out[start..]);
+        Ok(())
+    }
+
+    // The uncached result of `append_bpe_ids`: an exact vocabulary token, else merges.
+    fn append_model_piece_ids(&self, text: &str, out: &mut Vec<u32>) -> Result<()> {
+        if let Some(token) = self.next_match(text)
+            && self.token_length_matches(token, text.len())
+        {
+            out.push(token);
+            return Ok(());
+        }
+        self.merge_all_encoded_into(text, out)
     }
 
     fn prepare_fused_cache(&self, cache: &mut FlatCache) {

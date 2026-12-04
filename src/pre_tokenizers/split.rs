@@ -143,6 +143,14 @@ impl Split {
         }
     }
 
+    /// Returns the literal of a non-inverted split, which leaves text without it unchanged.
+    pub(crate) fn non_inverted_literal(&self) -> Option<&str> {
+        match &self.matcher {
+            Matcher::Literal(literal) if !self.invert => Some(literal),
+            _ => None,
+        }
+    }
+
     pub(crate) fn for_each_fused_piece(
         &self,
         input: &str,
