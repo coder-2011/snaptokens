@@ -54,6 +54,8 @@ use serde_json::Value;
 const WIDE_BATCH_TASKS: usize = 4;
 const SHORT_BATCH_INPUT_BYTES: usize = 16 * 1024;
 const PARALLEL_BATCH_BYTES_PER_THREAD: usize = 2 * 1024;
+const PARALLEL_BATCH_MIN_BYTES: usize = 8 * 1024;
+const PARALLEL_BATCH_MAX_BYTES: usize = 32 * 1024;
 const PARALLEL_CACHE_BATCH_BYTES: usize = 64 * 1024;
 const COMPACT_RAGGED_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const RAGGED_CHUNKS_PER_WORKER: usize = 8;
@@ -62,6 +64,38 @@ const SHORT_OUTPUT_BYTES: usize = 16 * 1024;
 const PARALLEL_DECODE_MIN_IDS: usize = 2048;
 /// Smallest batch whose per-row post-processing is worth a Rayon fan-out.
 const PARALLEL_META_MIN_ROWS: usize = 32;
+
+pub(crate) fn parallel_batch_bytes_for_threads(num_threads: usize) -> usize {
+    PARALLEL_BATCH_BYTES_PER_THREAD
+        .saturating_mul(num_threads)
+        .clamp(PARALLEL_BATCH_MIN_BYTES, PARALLEL_BATCH_MAX_BYTES)
+}
+
+pub(crate) fn parallel_batch_bytes() -> usize {
+    parallel_batch_bytes_for_threads(rayon::current_num_threads())
+}
+
+pub(crate) fn merge_ragged_id_chunks(
+    chunks: Vec<Result<Vec<u32>, Error>>,
+    lengths: Vec<usize>,
+) -> Result<(Vec<u32>, Vec<usize>), Error> {
+    if let Some(first_err) = chunks.iter().position(Result::is_err) {
+        return Err(chunks.into_iter().nth(first_err).unwrap().unwrap_err());
+    }
+    if chunks.len() == 1 {
+        let ids = chunks.into_iter().next().unwrap()?;
+        return Ok((ids, lengths));
+    }
+    let token_count: usize = chunks
+        .iter()
+        .map(|chunk| chunk.as_ref().ok().map_or(0, Vec::len))
+        .sum();
+    let mut ids = Vec::with_capacity(token_count);
+    for chunk in chunks {
+        ids.extend_from_slice(&chunk?);
+    }
+    Ok((ids, lengths))
+}
 
 fn output_capacity(input_bytes: usize) -> usize {
     if input_bytes <= SHORT_OUTPUT_BYTES {
@@ -374,8 +408,7 @@ impl Tokenizer {
             .iter()
             .map(|input| input.as_ref().len())
             .sum::<usize>();
-        let parallel_bytes =
-            PARALLEL_BATCH_BYTES_PER_THREAD.saturating_mul(rayon::current_num_threads());
+        let parallel_bytes = parallel_batch_bytes();
         if total_bytes <= parallel_bytes
             && (inputs.len() < WIDE_BATCH_TASKS || !self.needs_vocab_splitting)
         {
@@ -396,6 +429,66 @@ impl Tokenizer {
         self.encode_outer_batch(inputs, add_special_tokens, outer_tasks)
     }
 
+    pub(crate) fn simple_single_wrap(
+        &self,
+        add_special_tokens: bool,
+    ) -> Option<post_processors::SimpleSingleWrap<'_>> {
+        if !add_special_tokens {
+            return Some((Cow::Borrowed(&[]), Cow::Borrowed(&[])));
+        }
+        match &self.post_processor {
+            None => Some((Cow::Borrowed(&[]), Cow::Borrowed(&[]))),
+            Some(pp) => pp.as_simple_single_wrap(),
+        }
+    }
+
+    fn encode_input_raw_into(
+        &self,
+        input: &str,
+        use_parallel_cache: bool,
+        out: &mut Vec<u32>,
+    ) -> Result<(), Error> {
+        if input.is_empty() {
+            return Ok(());
+        }
+
+        if let Some(ids) = self.try_encode_fused_bpe(input, use_parallel_cache)? {
+            out.extend_from_slice(&ids);
+            return Ok(());
+        }
+        let fused_unigram = self.fused_unigram();
+        if let Some((unigram, metaspace)) = fused_unigram
+            && self.try_encode_fused_unigram_into(input, unigram, metaspace, out)?
+        {
+            return Ok(());
+        }
+
+        let mut pts = self.build_pre_tokenized(input);
+
+        if self.encode_fused_bpe_pre_tokenized_into(&mut pts, out)? {
+            return Ok(());
+        }
+        if let Some((unigram, metaspace)) = fused_unigram {
+            return Self::encode_fused_unigram_pre_tokenized_into(
+                &mut pts, unigram, metaspace, out,
+            );
+        }
+
+        if let Some(ref pt) = self.pre_tokenizer {
+            pt.pre_tokenize(&mut pts)?;
+        }
+        self.apply_vocab_splits(&mut pts);
+
+        match &self.model {
+            Model::Unigram(unigram) => pts.tokenize_batched_into(
+                |buffer, splits, out| unigram.append_split_viterbi_ids(buffer, splits, out),
+                out,
+            ),
+            Model::Bpe(bpe) => pts.tokenize_into(|text, out| bpe.append_bpe_ids(text, out), out),
+        }
+        .map_err(Error::Model)
+    }
+
     /// Encodes a batch into one ID buffer and one token length per input row.
     ///
     /// Concatenating slices of `ids` using `lengths` reconstructs the rows that
@@ -406,19 +499,94 @@ impl Tokenizer {
         inputs: &[S],
         add_special_tokens: bool,
     ) -> Result<(Vec<u32>, Vec<usize>), Error> {
+        if inputs.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
         if let Some(encoded) = self.try_encode_fused_bpe_ragged(inputs, add_special_tokens)? {
             return Ok(encoded);
         }
 
-        let rows = self.encode_batch(inputs, add_special_tokens)?;
-        let total = rows.iter().map(Vec::len).sum();
-        let mut ids = Vec::with_capacity(total);
-        let mut lengths = Vec::with_capacity(rows.len());
-        for row in rows {
-            lengths.push(row.len());
-            ids.extend(row);
+        let Some((prefix, suffix)) = self.simple_single_wrap(add_special_tokens) else {
+            let rows = self.encode_batch(inputs, add_special_tokens)?;
+            let total = rows.iter().map(Vec::len).sum();
+            let mut ids = Vec::with_capacity(total);
+            let mut lengths = Vec::with_capacity(rows.len());
+            for row in rows {
+                lengths.push(row.len());
+                ids.extend_from_slice(&row);
+            }
+            return Ok((ids, lengths));
+        };
+
+        self.encode_generic_ragged(inputs, prefix.as_ref(), suffix.as_ref())
+    }
+
+    fn encode_generic_ragged<S: AsRef<str> + Sync>(
+        &self,
+        inputs: &[S],
+        prefix: &[u32],
+        suffix: &[u32],
+    ) -> Result<(Vec<u32>, Vec<usize>), Error> {
+        let total_bytes: usize = inputs.iter().map(|input| input.as_ref().len()).sum();
+        let parallel_bytes = parallel_batch_bytes();
+        let workers = inputs.len().min(rayon::current_num_threads());
+        let is_parallel = workers >= 2
+            && (total_bytes > parallel_bytes
+                || (inputs.len() >= WIDE_BATCH_TASKS && self.needs_vocab_splitting));
+        let wrap_per_row = prefix.len() + suffix.len();
+        let mut lengths = vec![0usize; inputs.len()];
+
+        if !is_parallel {
+            let mut ids = Vec::with_capacity(
+                output_capacity(total_bytes)
+                    .saturating_add(wrap_per_row.saturating_mul(inputs.len())),
+            );
+            for (input, length_slot) in inputs.iter().zip(lengths.iter_mut()) {
+                let input = input.as_ref();
+                let start = ids.len();
+                ids.extend_from_slice(prefix);
+                if !input.is_empty() {
+                    self.encode_input_raw_into(input, false, &mut ids)?;
+                }
+                ids.extend_from_slice(suffix);
+                *length_slot = ids.len() - start;
+            }
+            return Ok((ids, lengths));
         }
-        Ok((ids, lengths))
+
+        let use_parallel_cache = total_bytes >= PARALLEL_CACHE_BATCH_BYTES;
+        let chunk_size = inputs.len().div_ceil(workers * RAGGED_CHUNKS_PER_WORKER);
+        let chunks = inputs
+            .par_chunks(chunk_size)
+            .zip(lengths.par_chunks_mut(chunk_size))
+            .map(|(chunk, chunk_lengths)| {
+                let chunk_bytes: usize = chunk.iter().map(|input| input.as_ref().len()).sum();
+                let mut ids = Vec::with_capacity(
+                    output_capacity(chunk_bytes)
+                        .saturating_add(wrap_per_row.saturating_mul(chunk.len())),
+                );
+                for (input, length_slot) in chunk.iter().zip(chunk_lengths.iter_mut()) {
+                    let input = input.as_ref();
+                    let start = ids.len();
+                    ids.extend_from_slice(prefix);
+                    if !input.is_empty() {
+                        if (workers >= WIDE_BATCH_TASKS || input.len() <= SHORT_BATCH_INPUT_BYTES)
+                            && self.model.unigram().is_none()
+                        {
+                            pre_tokenized::without_inner_parallelism(|| {
+                                self.encode_input_raw_into(input, use_parallel_cache, &mut ids)
+                            })?;
+                        } else {
+                            self.encode_input_raw_into(input, use_parallel_cache, &mut ids)?;
+                        }
+                    }
+                    ids.extend_from_slice(suffix);
+                    *length_slot = ids.len() - start;
+                }
+                Ok(ids)
+            })
+            .collect::<Vec<_>>();
+        merge_ragged_id_chunks(chunks, lengths)
     }
 
     #[inline(never)]
@@ -814,4 +982,238 @@ pub(crate) fn reject_native_sentencepiece_model(path: &Path) -> Result<(), Error
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn unpack_ragged(ids: &[u32], lengths: &[usize]) -> Vec<Vec<u32>> {
+        let mut rows = Vec::with_capacity(lengths.len());
+        let mut offset = 0;
+        for &len in lengths {
+            rows.push(ids[offset..offset + len].to_vec());
+            offset += len;
+        }
+        assert_eq!(offset, ids.len());
+        rows
+    }
+
+    #[test]
+    fn parallel_batch_bytes_clamps_across_core_counts() {
+        assert_eq!(parallel_batch_bytes_for_threads(1), 8 * 1024);
+        assert_eq!(parallel_batch_bytes_for_threads(2), 8 * 1024);
+        assert_eq!(parallel_batch_bytes_for_threads(4), 8 * 1024);
+        assert_eq!(parallel_batch_bytes_for_threads(8), 16 * 1024);
+        assert_eq!(parallel_batch_bytes_for_threads(16), 32 * 1024);
+        assert_eq!(parallel_batch_bytes_for_threads(64), 32 * 1024);
+        assert_eq!(parallel_batch_bytes_for_threads(128), 32 * 1024);
+    }
+
+    #[test]
+    fn generic_bpe_and_unigram_ragged_match_encode_batch_across_sizes() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+
+        // 1. Generic Gemma-like BPE (Replace normalizer, no ByteLevel -> needs_vocab_splitting = true, BOS wrap)
+        let gemma_like = Tokenizer::from_json(json!({
+            "normalizer": {"type": "Replace", "pattern": {"String": " "}, "content": "\u{2581}"},
+            "model": {
+                "type": "BPE",
+                "vocab": {
+                    "\u{2581}": 0, "a": 1, "b": 2, "c": 3, "\u{2581}a": 4, "ab": 5, "bc": 6,
+                    "<s>": 7, "</s>": 8
+                },
+                "merges": [["\u{2581}", "a"], ["a", "b"], ["b", "c"]]
+            },
+            "post_processor": {
+                "type": "TemplateProcessing",
+                "single": [
+                    {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                    {"Sequence": {"id": "A", "type_id": 0}}
+                ],
+                "pair": [],
+                "special_tokens": {"<s>": {"id": "<s>", "ids": [7], "tokens": ["<s>"]}}
+            }
+        }))
+        .unwrap();
+        assert!(gemma_like.needs_vocab_splitting);
+
+        // 2. BPE + ByteLevel + normalizer (no Split -> hits encode_fused_bpe_pre_tokenized_into)
+        let mut bl_vocab = serde_json::Map::new();
+        let mut alphabet: Vec<_> = tokenizers::pre_tokenizers::byte_level::ByteLevel::alphabet()
+            .into_iter()
+            .collect();
+        alphabet.sort_unstable();
+        for (id, ch) in alphabet.into_iter().enumerate() {
+            bl_vocab.insert(ch.to_string(), json!(id));
+        }
+        bl_vocab.insert("<s>".into(), json!(256));
+        bl_vocab.insert("</s>".into(), json!(257));
+        let bpe_bl_norm = Tokenizer::from_json(json!({
+            "normalizer": {"type": "NFC"},
+            "pre_tokenizer": {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": true},
+            "model": {"type": "BPE", "vocab": bl_vocab, "merges": []},
+            "post_processor": {
+                "type": "TemplateProcessing",
+                "single": [
+                    {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                    {"Sequence": {"id": "A", "type_id": 0}},
+                    {"SpecialToken": {"id": "</s>", "type_id": 0}}
+                ],
+                "pair": [],
+                "special_tokens": {
+                    "<s>": {"id": "<s>", "ids": [256], "tokens": ["<s>"]},
+                    "</s>": {"id": "</s>", "ids": [257], "tokens": ["</s>"]}
+                }
+            }
+        }))
+        .unwrap();
+
+        // 3. T5-like Unigram + Metaspace + EOS wrap
+        let unigram_t5 = Tokenizer::from_json(json!({
+            "pre_tokenizer": {"type": "Metaspace", "replacement": "\u{2581}", "prepend_scheme": "always"},
+            "model": {
+                "type": "Unigram",
+                "unk_id": 0,
+                "vocab": [
+                    ["<unk>", 0.0],
+                    ["</s>", 0.0],
+                    ["\u{2581}", -2.0],
+                    ["a", -1.5],
+                    ["b", -1.5],
+                    ["c", -1.5],
+                    ["\u{2581}ab", -0.5],
+                    ["bc", -0.6]
+                ]
+            },
+            "post_processor": {
+                "type": "TemplateProcessing",
+                "single": [
+                    {"Sequence": {"id": "A", "type_id": 0}},
+                    {"SpecialToken": {"id": "</s>", "type_id": 0}}
+                ],
+                "pair": [],
+                "special_tokens": {"</s>": {"id": "</s>", "ids": [1], "tokens": ["</s>"]}}
+            }
+        }))
+        .unwrap();
+
+        // 4. Generic BPE with non-wrapping post-processor (falls back cleanly)
+        let non_wrapping = Tokenizer::from_json(json!({
+            "model": {"type": "BPE", "vocab": {"a": 0, "b": 1, "c": 2, " ": 3}, "merges": []},
+            "post_processor": {
+                "type": "TemplateProcessing",
+                "single": [
+                    {"Sequence": {"id": "A", "type_id": 0}},
+                    {"Sequence": {"id": "A", "type_id": 0}}
+                ],
+                "pair": [],
+                "special_tokens": {}
+            }
+        }))
+        .unwrap();
+
+        for (name, tok) in [
+            ("gemma_like", &gemma_like),
+            ("bpe_bl_norm", &bpe_bl_norm),
+            ("unigram_t5", &unigram_t5),
+            ("non_wrapping", &non_wrapping),
+        ] {
+            for count in [0usize, 1, 2, 3, 32, 512] {
+                let rows: Vec<String> = (0..count)
+                    .map(|i| match i % 4 {
+                        0 => String::new(),
+                        1 => "abc ab bc".to_string(),
+                        2 => "ab bc a ".repeat(16),
+                        _ => "a bc ab c ".repeat(40),
+                    })
+                    .collect();
+                for add_special_tokens in [false, true] {
+                    let (ids, lengths) = pool
+                        .install(|| tok.encode_batch_ragged(&rows, add_special_tokens))
+                        .unwrap();
+                    let expected = pool
+                        .install(|| tok.encode_batch(&rows, add_special_tokens))
+                        .unwrap();
+                    assert_eq!(
+                        unpack_ragged(&ids, &lengths),
+                        expected,
+                        "model={name} count={count} special={add_special_tokens}"
+                    );
+                }
+            }
+
+            // Single >= 20 KiB document (exercises inner parallelism / try_encode_fused_unigram_into).
+            let large_doc = "abc ab bc a ".repeat(2000);
+            assert!(large_doc.len() >= 20 * 1024);
+            for add_special_tokens in [false, true] {
+                let (ids, lengths) = pool
+                    .install(|| tok.encode_batch_ragged(&[large_doc.as_str()], add_special_tokens))
+                    .unwrap();
+                let expected = pool
+                    .install(|| tok.encode(&large_doc, add_special_tokens))
+                    .unwrap();
+                assert_eq!(
+                    ids, expected,
+                    "large single model={name} special={add_special_tokens}"
+                );
+                assert_eq!(lengths, vec![expected.len()]);
+            }
+        }
+    }
+
+    #[test]
+    fn generic_ragged_preserves_exact_error_ordering() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let tok = Tokenizer::from_json(json!({
+            "model": {"type": "BPE", "vocab": {"a": 0, "b": 1, "<s>": 2, "</s>": 3}, "merges": []},
+            "post_processor": {
+                "type": "TemplateProcessing",
+                "single": [
+                    {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                    {"Sequence": {"id": "A", "type_id": 0}},
+                    {"SpecialToken": {"id": "</s>", "type_id": 0}}
+                ],
+                "pair": [],
+                "special_tokens": {
+                    "<s>": {"id": "<s>", "ids": [2], "tokens": ["<s>"]},
+                    "</s>": {"id": "</s>", "ids": [3], "tokens": ["</s>"]}
+                }
+            }
+        }))
+        .unwrap();
+
+        let ok_row = "ab".repeat(250);
+        for add_special_tokens in [false, true] {
+            // Serial batch: row 0 ('x') fails before row 1 ('y').
+            let err_xy = tok
+                .encode_batch_ragged(&["ax", "ay"], add_special_tokens)
+                .unwrap_err();
+            let err_x = tok.encode("ax", add_special_tokens).unwrap_err();
+            assert_eq!(err_xy.to_string(), err_x.to_string());
+
+            // Parallel batch (> 8 KiB, 32 rows): earliest failing row ('x' at idx 4) beats 'y' at idx 28.
+            let mut rows = vec![ok_row.as_str(); 32];
+            rows[4] = "ax";
+            rows[28] = "ay";
+            let par_err = pool
+                .install(|| tok.encode_batch_ragged(&rows, add_special_tokens))
+                .unwrap_err();
+            assert_eq!(par_err.to_string(), err_x.to_string());
+
+            rows.swap(4, 28);
+            let err_y = tok.encode("ay", add_special_tokens).unwrap_err();
+            let par_err_swapped = pool
+                .install(|| tok.encode_batch_ragged(&rows, add_special_tokens))
+                .unwrap_err();
+            assert_eq!(par_err_swapped.to_string(), err_y.to_string());
+        }
+    }
 }

@@ -64,14 +64,28 @@ impl Tokenizer {
         &self,
         pts: &mut PreTokenizedString,
     ) -> Result<Option<Vec<u32>>, Error> {
+        let mut ids = Vec::new();
+        if self.encode_fused_bpe_pre_tokenized_into(pts, &mut ids)? {
+            return Ok(Some(ids));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn encode_fused_bpe_pre_tokenized_into(
+        &self,
+        pts: &mut PreTokenizedString,
+        out: &mut Vec<u32>,
+    ) -> Result<bool, Error> {
         let Some((bpe, _, byte_level)) = self.fused_byte_level() else {
-            return Ok(None);
+            return Ok(false);
         };
         byte_level.pre_tokenize_fused(pts);
-        let ids = pts
-            .tokenize_batched(|buf, splits, out| bpe.append_split_bpe_ids(buf, splits, out))
-            .map_err(Error::Model)?;
-        Ok(Some(ids))
+        pts.tokenize_batched_into(
+            |buf, splits, out| bpe.append_split_bpe_ids(buf, splits, out),
+            out,
+        )
+        .map_err(Error::Model)?;
+        Ok(true)
     }
 
     pub(crate) fn apply_vocab_splits(&self, pts: &mut PreTokenizedString) {
@@ -87,12 +101,17 @@ impl Tokenizer {
         inputs: &[S],
         add_special_tokens: bool,
     ) -> Result<FusedRaggedEncode, Error> {
-        if add_special_tokens {
+        let Some((prefix, suffix)) = self.simple_single_wrap(add_special_tokens) else {
             return Ok(None);
-        }
-        let Some(fused_byte_level) = self.fused_byte_level() else {
-            return self.try_encode_fused_replaced_ragged(inputs);
         };
+        let prefix = prefix.as_ref();
+        let suffix = suffix.as_ref();
+        let Some(fused_byte_level) = self.fused_byte_level() else {
+            return self.try_encode_fused_replaced_ragged(inputs, prefix, suffix);
+        };
+        if inputs.is_empty() {
+            return Ok(Some((Vec::new(), Vec::new())));
+        }
         let total_bytes = inputs
             .iter()
             .map(|input| input.as_ref().len())
@@ -101,27 +120,54 @@ impl Tokenizer {
         if let [input] = inputs
             && total_bytes >= SINGLE_DOC_BYTES_PER_PART * 2
             && pre_tokenized::inner_parallelism_enabled()
-            && let Some(ids) = self.try_encode_partitioned(fused_byte_level, input.as_ref())?
+            && let Some(ids) = self.try_encode_partitioned_wrapped(
+                fused_byte_level,
+                input.as_ref(),
+                prefix,
+                suffix,
+            )?
         {
             let length = ids.len();
             return Ok(Some((ids, vec![length])));
         }
-        let parallel_bytes =
-            crate::PARALLEL_BATCH_BYTES_PER_THREAD.saturating_mul(rayon::current_num_threads());
+        let parallel_bytes = crate::parallel_batch_bytes();
         match fused_byte_level {
             (bpe, Some(splits), _) => self
-                .encode_fused_split_ragged(bpe, inputs, splits, total_bytes, parallel_bytes)
+                .encode_fused_split_ragged(
+                    bpe,
+                    inputs,
+                    splits,
+                    total_bytes,
+                    parallel_bytes,
+                    prefix,
+                    suffix,
+                )
                 .map(Some),
-            (bpe, None, byte_level)
-                if self.normalizer.is_none()
-                    && (inputs.len() == 1 || total_bytes <= parallel_bytes) =>
-            {
-                self.encode_fused_ragged_serial(bpe, inputs, byte_level, total_bytes)
+            (bpe, None, byte_level) if self.normalizer.is_none() => {
+                let workers = inputs.len().min(rayon::current_num_threads());
+                if workers < 2 || total_bytes <= parallel_bytes {
+                    self.encode_fused_ragged_serial(
+                        bpe,
+                        inputs,
+                        byte_level,
+                        total_bytes,
+                        prefix,
+                        suffix,
+                    )
                     .map(Some)
+                } else {
+                    self.encode_fused_ragged_parallel(
+                        bpe,
+                        inputs,
+                        byte_level,
+                        total_bytes,
+                        workers,
+                        prefix,
+                        suffix,
+                    )
+                    .map(Some)
+                }
             }
-            (bpe, None, byte_level) if self.normalizer.is_none() && inputs.len() >= 2 => self
-                .encode_fused_ragged_parallel(bpe, inputs, byte_level, total_bytes)
-                .map(Some),
             _ => Ok(None),
         }
     }
@@ -131,8 +177,18 @@ impl Tokenizer {
     // tokens so workers handle added tokens and NFC normalization in parallel in a single pass.
     fn try_encode_partitioned(
         &self,
+        fused_byte_level: (&Bpe, Option<FusedSplits<'_>>, &ByteLevel),
+        input: &str,
+    ) -> Result<Option<Vec<u32>>, Error> {
+        self.try_encode_partitioned_wrapped(fused_byte_level, input, &[], &[])
+    }
+
+    fn try_encode_partitioned_wrapped(
+        &self,
         (bpe, splits, byte_level): (&Bpe, Option<FusedSplits<'_>>, &ByteLevel),
         input: &str,
+        prefix: &[u32],
+        suffix: &[u32],
     ) -> Result<Option<Vec<u32>>, Error> {
         const SINGLE_DOC_BYTES_PER_PART: usize = 64 * 1024;
         let parts = (input.len() / SINGLE_DOC_BYTES_PER_PART)
@@ -154,9 +210,14 @@ impl Tokenizer {
                         self.is_safe_forced_cut(input, cut, true, noop_norm)
                     })
                 {
-                    return encode_partitions(bpe, input, ranges, |part, stream| {
-                        self.stream_fused_split(part, splits, stream)
-                    })
+                    return encode_partitions(
+                        bpe,
+                        input,
+                        ranges,
+                        prefix,
+                        suffix,
+                        |part, stream| self.stream_fused_split(part, splits, stream),
+                    )
                     .map(Some);
                 }
 
@@ -179,9 +240,14 @@ impl Tokenizer {
                         self.is_safe_forced_cut(normalized, cut, false, true)
                     })
                 {
-                    return encode_partitions(bpe, normalized, ranges, |part, stream| {
-                        self.stream_fused_split_normalized(part, splits, stream)
-                    })
+                    return encode_partitions(
+                        bpe,
+                        normalized,
+                        ranges,
+                        prefix,
+                        suffix,
+                        |part, stream| self.stream_fused_split_normalized(part, splits, stream),
+                    )
                     .map(Some);
                 }
                 if self
@@ -195,7 +261,7 @@ impl Tokenizer {
                 if ranges.len() < 2 {
                     return Ok(None);
                 }
-                encode_partitions(bpe, normalized, ranges, |part, stream| {
+                encode_partitions(bpe, normalized, ranges, prefix, suffix, |part, stream| {
                     Ok(splits.stream_into(part, stream)?)
                 })
                 .map(Some)
@@ -204,10 +270,17 @@ impl Tokenizer {
                 if let Some(ranges) = forced_piece_end_ranges_with(input, parts, |cut| {
                     self.is_safe_forced_cut(input, cut, true, true)
                 }) {
-                    return encode_partitions(bpe, input, ranges, |part, stream| {
-                        self.stream_fused_byte_level(part, byte_level, stream);
-                        Ok(())
-                    })
+                    return encode_partitions(
+                        bpe,
+                        input,
+                        ranges,
+                        prefix,
+                        suffix,
+                        |part, stream| {
+                            self.stream_fused_byte_level(part, byte_level, stream);
+                            Ok(())
+                        },
+                    )
                     .map(Some);
                 }
                 if self.added_tokens.as_ref().is_some_and(|added_tokens| {
@@ -222,7 +295,7 @@ impl Tokenizer {
                 if ranges.len() < 2 {
                     return Ok(None);
                 }
-                encode_partitions(bpe, input, ranges, |part, stream| {
+                encode_partitions(bpe, input, ranges, prefix, suffix, |part, stream| {
                     byte_level.stream_fused(part, stream);
                     Ok(())
                 })
@@ -303,6 +376,8 @@ impl Tokenizer {
                 fused.bpe,
                 input,
                 ranges,
+                &[],
+                &[],
                 PieceText::Replaced(fused.replace),
                 |part, stream| {
                     self.stream_fused_replaced(part, &fused, stream);
@@ -343,11 +418,26 @@ impl Tokenizer {
     fn try_encode_fused_replaced_ragged<S: AsRef<str> + Sync>(
         &self,
         inputs: &[S],
+        prefix: &[u32],
+        suffix: &[u32],
     ) -> Result<FusedRaggedEncode, Error> {
+        if inputs.is_empty() {
+            return Ok(Some((Vec::new(), Vec::new())));
+        }
         if let [input] = inputs {
             return Ok(self
                 .try_encode_fused_replaced(input.as_ref(), false)?
-                .map(|ids| {
+                .map(|part_ids| {
+                    let ids = if prefix.is_empty() && suffix.is_empty() {
+                        part_ids
+                    } else {
+                        let mut out =
+                            Vec::with_capacity(prefix.len() + part_ids.len() + suffix.len());
+                        out.extend_from_slice(prefix);
+                        out.extend_from_slice(&part_ids);
+                        out.extend_from_slice(suffix);
+                        out
+                    };
                     let length = ids.len();
                     (ids, vec![length])
                 }));
@@ -376,7 +466,13 @@ impl Tokenizer {
                 |stream| {
                     let mut start = 0;
                     for input in chunk {
+                        for &id in prefix {
+                            stream.push_id(id);
+                        }
                         self.stream_fused_replaced(input.as_ref(), &fused, stream);
+                        for &id in suffix {
+                            stream.push_id(id);
+                        }
                         let end = stream.output_len()?;
                         lengths.push(end - start);
                         start = end;
@@ -387,9 +483,8 @@ impl Tokenizer {
             Ok::<_, Error>((ids, lengths))
         };
 
-        let parallel_bytes =
-            crate::PARALLEL_BATCH_BYTES_PER_THREAD.saturating_mul(rayon::current_num_threads());
-        if inputs.len() < 3 || total_bytes <= parallel_bytes {
+        let parallel_bytes = crate::parallel_batch_bytes();
+        if inputs.len() < 2 || total_bytes <= parallel_bytes {
             return encode_chunk(inputs).map(Some);
         }
         let workers = inputs.len().min(rayon::current_num_threads());
@@ -399,11 +494,18 @@ impl Tokenizer {
         let chunks = inputs
             .par_chunks(chunk_size)
             .map(encode_chunk)
-            .collect::<Result<Vec<_>, Error>>()?;
-        let token_count = chunks.iter().map(|(ids, _)| ids.len()).sum();
+            .collect::<Vec<Result<_, Error>>>();
+        if let Some(first_err) = chunks.iter().position(Result::is_err) {
+            return Err(chunks.into_iter().nth(first_err).unwrap().unwrap_err());
+        }
+        let token_count = chunks
+            .iter()
+            .map(|chunk| chunk.as_ref().ok().map_or(0, |(ids, _)| ids.len()))
+            .sum();
         let mut ids = Vec::with_capacity(token_count);
         let mut lengths = Vec::with_capacity(inputs.len());
-        for (chunk_ids, chunk_lengths) in chunks {
+        for chunk in chunks {
+            let (chunk_ids, chunk_lengths) = chunk?;
             ids.extend(chunk_ids);
             lengths.extend(chunk_lengths);
         }
@@ -525,35 +627,84 @@ impl Tokenizer {
         inputs: &[S],
         byte_level: &ByteLevel,
         total_bytes: usize,
+        prefix: &[u32],
+        suffix: &[u32],
     ) -> Result<(Vec<u32>, Vec<usize>), Error> {
-        let mut ids = Vec::with_capacity(crate::output_capacity(total_bytes));
-        let mut lengths = Vec::with_capacity(inputs.len());
+        let mut lengths = vec![0usize; inputs.len()];
+        let ids = self.encode_fused_byte_level_chunk(
+            bpe,
+            inputs,
+            &mut lengths,
+            byte_level,
+            total_bytes,
+            false,
+            prefix,
+            suffix,
+        )?;
+        Ok((ids, lengths))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_fused_byte_level_chunk<S: AsRef<str>>(
+        &self,
+        bpe: &Bpe,
+        chunk: &[S],
+        chunk_lengths: &mut [usize],
+        byte_level: &ByteLevel,
+        chunk_bytes: usize,
+        use_parallel_cache: bool,
+        prefix: &[u32],
+        suffix: &[u32],
+    ) -> Result<Vec<u32>, Error> {
+        let wrap_tokens = (prefix.len() + suffix.len()).saturating_mul(chunk.len());
+        let mut ids =
+            Vec::with_capacity(crate::output_capacity(chunk_bytes).saturating_add(wrap_tokens));
         if self.added_tokens.as_ref().is_none_or(|added_tokens| {
-            inputs
+            chunk
                 .iter()
                 .all(|input| !added_tokens.has_candidate(input.as_ref()))
         }) {
-            bpe.append_scanned_bpe_ids("", &mut ids, false, |stream| {
+            bpe.append_scanned_bpe_ids("", &mut ids, use_parallel_cache, |stream| {
                 let mut start = 0;
-                for input in inputs {
+                for (input, length_slot) in chunk.iter().zip(chunk_lengths.iter_mut()) {
                     let input = input.as_ref();
-                    byte_level.stream_fused(input, stream);
+                    for &id in prefix {
+                        stream.push_id(id);
+                    }
+                    if !input.is_empty() {
+                        byte_level.stream_fused(input, stream);
+                    }
+                    for &id in suffix {
+                        stream.push_id(id);
+                    }
                     let end = stream.output_len()?;
-                    lengths.push(end - start);
+                    *length_slot = end - start;
                     start = end;
                 }
                 Ok(())
             })?;
-            return Ok((ids, lengths));
+            return Ok(ids);
         }
-        for input in inputs {
+        for (input, length_slot) in chunk.iter().zip(chunk_lengths.iter_mut()) {
+            let input = input.as_ref();
             let start = ids.len();
-            self.encode_fused_byte_level_into(bpe, input.as_ref(), byte_level, &mut ids, false)?;
-            lengths.push(ids.len() - start);
+            ids.extend_from_slice(prefix);
+            if !input.is_empty() {
+                self.encode_fused_byte_level_into(
+                    bpe,
+                    input,
+                    byte_level,
+                    &mut ids,
+                    use_parallel_cache,
+                )?;
+            }
+            ids.extend_from_slice(suffix);
+            *length_slot = ids.len() - start;
         }
-        Ok((ids, lengths))
+        Ok(ids)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn encode_fused_split_ragged<S: AsRef<str> + Sync>(
         &self,
         bpe: &Bpe,
@@ -561,121 +712,128 @@ impl Tokenizer {
         splits: FusedSplits<'_>,
         total_bytes: usize,
         parallel_bytes: usize,
+        prefix: &[u32],
+        suffix: &[u32],
     ) -> Result<(Vec<u32>, Vec<usize>), Error> {
-        let encode_chunk = |chunk: &[S]| {
+        let workers = inputs.len().min(rayon::current_num_threads());
+        let is_parallel = workers >= 2 && total_bytes > parallel_bytes;
+        let use_parallel_cache = is_parallel && total_bytes >= crate::PARALLEL_CACHE_BATCH_BYTES;
+        let wrap_per_row = prefix.len() + suffix.len();
+        let encode_chunk = |(chunk, chunk_lengths): (&[S], &mut [usize])| {
             let chunk_bytes = chunk
                 .iter()
                 .map(|input| input.as_ref().len())
                 .sum::<usize>();
+            let wrap_tokens = wrap_per_row.saturating_mul(chunk.len());
             let capacity = if total_bytes >= crate::COMPACT_RAGGED_OUTPUT_BYTES {
                 chunk_bytes.div_ceil(2).saturating_add(16)
             } else {
                 chunk_bytes.saturating_add(3)
-            };
+            }
+            .saturating_add(wrap_tokens);
             let mut ids = Vec::with_capacity(capacity);
-            let mut lengths = Vec::with_capacity(chunk.len());
-            let use_parallel_cache =
-                inputs.len() > 2 && total_bytes >= crate::PARALLEL_CACHE_BATCH_BYTES;
             if chunk
                 .iter()
                 .all(|input| self.can_encode_fused_split(input.as_ref()))
             {
                 bpe.append_scanned_bpe_ids("", &mut ids, use_parallel_cache, |stream| {
                     let mut start = 0;
-                    for input in chunk {
+                    for (input, length_slot) in chunk.iter().zip(chunk_lengths.iter_mut()) {
                         let input = input.as_ref();
-                        let normalized = self
-                            .normalizer
-                            .as_ref()
-                            .map_or(Cow::Borrowed(input), |normalizer| {
-                                normalizer.normalize(input)
-                            });
-                        let input = normalized.as_ref();
-                        splits.stream_into(input, stream)?;
+                        for &id in prefix {
+                            stream.push_id(id);
+                        }
+                        if !input.is_empty() {
+                            let normalized = self
+                                .normalizer
+                                .as_ref()
+                                .map_or(Cow::Borrowed(input), |normalizer| {
+                                    normalizer.normalize(input)
+                                });
+                            splits.stream_into(normalized.as_ref(), stream)?;
+                            if matches!(normalized, Cow::Owned(_)) {
+                                stream.flush_pending();
+                            }
+                        }
+                        for &id in suffix {
+                            stream.push_id(id);
+                        }
                         let end = stream.output_len()?;
-                        lengths.push(end - start);
+                        *length_slot = end - start;
                         start = end;
                     }
                     Ok(())
                 })?;
-                return Ok((ids, lengths));
+                return Ok(ids);
             }
-            for input in chunk {
+            for (input, length_slot) in chunk.iter().zip(chunk_lengths.iter_mut()) {
                 let input = input.as_ref();
                 let start = ids.len();
-                self.encode_fused_split_into(bpe, input, splits, &mut ids, use_parallel_cache)?;
-                lengths.push(ids.len() - start);
+                ids.extend_from_slice(prefix);
+                if !input.is_empty() {
+                    self.encode_fused_split_into(bpe, input, splits, &mut ids, use_parallel_cache)?;
+                }
+                ids.extend_from_slice(suffix);
+                *length_slot = ids.len() - start;
             }
-            Ok((ids, lengths))
+            Ok(ids)
         };
 
-        if inputs.len() < 3 || total_bytes <= parallel_bytes {
-            return encode_chunk(inputs);
+        let mut lengths = vec![0usize; inputs.len()];
+        if !is_parallel {
+            let ids = encode_chunk((inputs, &mut lengths))?;
+            return Ok((ids, lengths));
         }
 
-        let workers = inputs.len().min(rayon::current_num_threads());
         let chunk_size = inputs
             .len()
             .div_ceil(workers * crate::RAGGED_CHUNKS_PER_WORKER);
         let chunks = inputs
             .par_chunks(chunk_size)
+            .zip(lengths.par_chunks_mut(chunk_size))
             .map(encode_chunk)
-            .collect::<Result<Vec<_>, Error>>()?;
-        let token_count = chunks.iter().map(|(ids, _)| ids.len()).sum();
-        let mut ids = Vec::with_capacity(token_count);
-        let mut lengths = Vec::with_capacity(inputs.len());
-        for (chunk_ids, chunk_lengths) in chunks {
-            ids.extend(chunk_ids);
-            lengths.extend(chunk_lengths);
-        }
-        Ok((ids, lengths))
+            .collect::<Vec<_>>();
+        crate::merge_ragged_id_chunks(chunks, lengths)
     }
 
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn encode_fused_ragged_parallel<S: AsRef<str> + Sync>(
         &self,
         bpe: &Bpe,
         inputs: &[S],
         byte_level: &ByteLevel,
         total_bytes: usize,
+        workers: usize,
+        prefix: &[u32],
+        suffix: &[u32],
     ) -> Result<(Vec<u32>, Vec<usize>), Error> {
-        let workers = inputs.len().min(rayon::current_num_threads());
         let chunk_size = inputs
             .len()
             .div_ceil(workers * crate::RAGGED_CHUNKS_PER_WORKER);
         let use_parallel_cache = total_bytes >= crate::PARALLEL_CACHE_BATCH_BYTES;
+        let mut lengths = vec![0usize; inputs.len()];
         let chunks = inputs
             .par_chunks(chunk_size)
-            .map(|chunk| {
+            .zip(lengths.par_chunks_mut(chunk_size))
+            .map(|(chunk, chunk_lengths)| {
                 let chunk_bytes = chunk
                     .iter()
                     .map(|input| input.as_ref().len())
                     .sum::<usize>();
-                let mut ids = Vec::with_capacity(crate::output_capacity(chunk_bytes));
-                let mut lengths = Vec::with_capacity(chunk.len());
-                for input in chunk {
-                    let start = ids.len();
-                    self.encode_fused_byte_level_into(
-                        bpe,
-                        input.as_ref(),
-                        byte_level,
-                        &mut ids,
-                        use_parallel_cache,
-                    )?;
-                    lengths.push(ids.len() - start);
-                }
-                Ok((ids, lengths))
+                self.encode_fused_byte_level_chunk(
+                    bpe,
+                    chunk,
+                    chunk_lengths,
+                    byte_level,
+                    chunk_bytes,
+                    use_parallel_cache,
+                    prefix,
+                    suffix,
+                )
             })
-            .collect::<Result<Vec<_>, Error>>()?;
-
-        let token_count = chunks.iter().map(|(ids, _)| ids.len()).sum();
-        let mut ids = Vec::with_capacity(token_count);
-        let mut lengths = Vec::with_capacity(inputs.len());
-        for (chunk_ids, chunk_lengths) in chunks {
-            ids.extend(chunk_ids);
-            lengths.extend(chunk_lengths);
-        }
-        Ok((ids, lengths))
+            .collect::<Vec<_>>();
+        crate::merge_ragged_id_chunks(chunks, lengths)
     }
 
     fn encode_fused_byte_level_into(
@@ -772,15 +930,27 @@ fn encode_partitions(
     bpe: &Bpe,
     input: &str,
     ranges: Vec<Range<usize>>,
+    prefix: &[u32],
+    suffix: &[u32],
     scan: impl Fn(&str, &mut EncodeStream<'_>) -> Result<(), Error> + Sync,
 ) -> Result<Vec<u32>, Error> {
-    encode_partitions_with(bpe, input, ranges, PieceText::ByteLevel, scan)
+    encode_partitions_with(
+        bpe,
+        input,
+        ranges,
+        prefix,
+        suffix,
+        PieceText::ByteLevel,
+        scan,
+    )
 }
 
 fn encode_partitions_with(
     bpe: &Bpe,
     input: &str,
     ranges: Vec<Range<usize>>,
+    prefix: &[u32],
+    suffix: &[u32],
     text: PieceText,
     scan: impl Fn(&str, &mut EncodeStream<'_>) -> Result<(), Error> + Sync,
 ) -> Result<Vec<u32>, Error> {
@@ -792,8 +962,23 @@ fn encode_partitions_with(
             bpe.append_scanned_ids(0, &mut ids, true, text, |stream| scan(part, stream))?;
             Ok(ids)
         })
-        .collect::<Result<Vec<_>, Error>>()?;
-    Ok(parts.concat())
+        .collect::<Vec<Result<Vec<u32>, Error>>>();
+    if let Some(first_err) = parts.iter().position(Result::is_err) {
+        return Err(parts.into_iter().nth(first_err).unwrap().unwrap_err());
+    }
+    let total = prefix.len()
+        + parts
+            .iter()
+            .map(|part| part.as_ref().ok().map_or(0, Vec::len))
+            .sum::<usize>()
+        + suffix.len();
+    let mut ids = Vec::with_capacity(total);
+    ids.extend_from_slice(prefix);
+    for part in parts {
+        ids.extend_from_slice(&part?);
+    }
+    ids.extend_from_slice(suffix);
+    Ok(ids)
 }
 
 struct FusedReplaced<'a> {
@@ -1495,6 +1680,240 @@ mod tests {
                 .map(|split| pts.split_text(split).to_string())
                 .collect();
             assert_eq!(pieces.0, expected, "{text:?}");
+        }
+    }
+
+    fn unpack_ragged(ids: &[u32], lengths: &[usize]) -> Vec<Vec<u32>> {
+        let mut rows = Vec::with_capacity(lengths.len());
+        let mut offset = 0;
+        for &len in lengths {
+            rows.push(ids[offset..offset + len].to_vec());
+            offset += len;
+        }
+        assert_eq!(offset, ids.len());
+        rows
+    }
+
+    #[test]
+    fn fused_ragged_matches_batch_across_sizes_and_special_tokens() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let added_tokens = json!([
+            {"id": 256, "content": "<s>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true},
+            {"id": 257, "content": "</s>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true},
+            {"id": 258, "content": "<|sep|>", "single_word": false, "lstrip": true, "rstrip": false, "normalized": false, "special": true},
+        ]);
+        let wrap_pp = json!({
+            "type": "TemplateProcessing",
+            "single": [
+                {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                {"Sequence": {"id": "A", "type_id": 0}},
+                {"SpecialToken": {"id": "</s>", "type_id": 0}}
+            ],
+            "pair": [],
+            "special_tokens": {
+                "<s>": {"id": "<s>", "ids": [256], "tokens": ["<s>"]},
+                "</s>": {"id": "</s>", "ids": [257], "tokens": ["</s>"]}
+            }
+        });
+        let seq_pp = json!({
+            "type": "Sequence",
+            "processors": [
+                {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": true},
+                wrap_pp
+            ]
+        });
+        let non_wrap_pp = json!({
+            "type": "TemplateProcessing",
+            "single": [
+                {"Sequence": {"id": "A", "type_id": 0}},
+                {"Sequence": {"id": "A", "type_id": 0}}
+            ],
+            "pair": [],
+            "special_tokens": {}
+        });
+
+        let split_pt = json!({
+            "type": "Sequence",
+            "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": QWEN_PATTERN}, "behavior": "Isolated", "invert": false},
+                {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}
+            ]
+        });
+        let byte_level_pt = json!({
+            "type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": true
+        });
+
+        let configs = [
+            (
+                split_pt.clone(),
+                json!({"type": "NFC"}),
+                added_tokens.clone(),
+                wrap_pp.clone(),
+            ),
+            (byte_level_pt.clone(), Value::Null, json!([]), seq_pp),
+            (byte_level_pt, Value::Null, added_tokens.clone(), wrap_pp),
+            (split_pt, Value::Null, added_tokens, non_wrap_pp),
+        ];
+
+        for (cfg_idx, (pt, norm, added, pp)) in configs.into_iter().enumerate() {
+            let (ours, reference) = build_test_tokenizer(pt, norm, added, pp);
+            for count in [0usize, 1, 2, 3, 32, 512] {
+                let rows: Vec<String> = (0..count)
+                    .map(|i| match i % 5 {
+                        0 => String::new(),
+                        1 => format!("hello cafe\u{301} row {i} with punctuation!"),
+                        2 => format!("prefix <|sep|> middle {i} tail 12345"),
+                        _ => format!("the quick brown fox jumps over lazy dog {i} ").repeat(12),
+                    })
+                    .collect();
+                for add_special_tokens in [false, true] {
+                    let (ids, lengths) = pool
+                        .install(|| ours.encode_batch_ragged(&rows, add_special_tokens))
+                        .unwrap();
+                    let unpacked = unpack_ragged(&ids, &lengths);
+                    let batch = pool
+                        .install(|| ours.encode_batch(&rows, add_special_tokens))
+                        .unwrap();
+                    assert_eq!(
+                        unpacked, batch,
+                        "cfg={cfg_idx} count={count} special={add_special_tokens}"
+                    );
+                    if cfg_idx != 3 {
+                        for (row_idx, (got, input)) in unpacked.iter().zip(&rows).enumerate() {
+                            let expected = reference
+                                .encode(input.as_str(), add_special_tokens)
+                                .unwrap();
+                            assert_eq!(
+                                got.as_slice(),
+                                expected.get_ids(),
+                                "hf cfg={cfg_idx} count={count} row={row_idx} special={add_special_tokens}"
+                            );
+                        }
+                    }
+                }
+            }
+
+            // 2 x 64 KiB parallel path (inputs.len() == 2 with total_bytes > parallel_bytes).
+            let big_a = "alpha beta gamma delta 12345\n".repeat(2300);
+            let big_b = "omega sigma <|sep|> cafe\u{301} 67890\n".repeat(2100);
+            assert!(big_a.len() >= 64 * 1024 && big_b.len() >= 64 * 1024);
+            let two_big = [big_a.as_str(), big_b.as_str()];
+            for add_special_tokens in [false, true] {
+                let (ids, lengths) = pool
+                    .install(|| ours.encode_batch_ragged(&two_big, add_special_tokens))
+                    .unwrap();
+                let batch = pool
+                    .install(|| ours.encode_batch(&two_big, add_special_tokens))
+                    .unwrap();
+                assert_eq!(
+                    unpack_ragged(&ids, &lengths),
+                    batch,
+                    "2x64k cfg={cfg_idx} special={add_special_tokens}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fused_ragged_preserves_exact_error_ordering() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let tokenizer = Tokenizer::from_json(json!({
+            "model": {"type": "BPE", "vocab": {"a": 0, "b": 1, "ab": 2, "<s>": 3, "</s>": 4, "\u{0120}": 5}, "merges": [["a", "b"]]},
+            "pre_tokenizer": {"type": "Sequence", "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": r"z|(?i)(a|b|ab)*(?>c)|a"}, "behavior": "Isolated", "invert": false},
+                {"type": "ByteLevel", "add_prefix_space": false, "use_regex": false}
+            ]},
+            "post_processor": {
+                "type": "TemplateProcessing",
+                "single": [
+                    {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                    {"Sequence": {"id": "A", "type_id": 0}},
+                    {"SpecialToken": {"id": "</s>", "type_id": 0}}
+                ],
+                "pair": [],
+                "special_tokens": {
+                    "<s>": {"id": "<s>", "ids": [3], "tokens": ["<s>"]},
+                    "</s>": {"id": "</s>", "ids": [4], "tokens": ["</s>"]}
+                }
+            }
+        }))
+        .unwrap();
+
+        let regex_err_row = format!("z{}", "ab".repeat(20));
+        let model_err_row = "z".to_string();
+        let ok_row = "a ".repeat(200);
+        tokenizer.encode(&ok_row, false).unwrap();
+
+        for add_special_tokens in [false, true] {
+            // Within a single row, pre-tokenizer regex error precedes model error.
+            let single_err = tokenizer
+                .encode_batch_ragged(&[regex_err_row.as_str()], add_special_tokens)
+                .unwrap_err();
+            assert!(
+                matches!(
+                    single_err,
+                    crate::Error::PreTokenizer(crate::pre_tokenizers::Error::Regex(_))
+                ),
+                "single row special={add_special_tokens}: {single_err}"
+            );
+
+            // Serial 2-row batch: earlier row's error wins.
+            let model_first = tokenizer
+                .encode_batch_ragged(
+                    &[model_err_row.as_str(), regex_err_row.as_str()],
+                    add_special_tokens,
+                )
+                .unwrap_err();
+            assert!(
+                matches!(model_first, crate::Error::Model(_)),
+                "serial model-first special={add_special_tokens}: {model_first}"
+            );
+
+            let regex_first = tokenizer
+                .encode_batch_ragged(
+                    &[regex_err_row.as_str(), model_err_row.as_str()],
+                    add_special_tokens,
+                )
+                .unwrap_err();
+            assert!(
+                matches!(
+                    regex_first,
+                    crate::Error::PreTokenizer(crate::pre_tokenizers::Error::Regex(_))
+                ),
+                "serial regex-first special={add_special_tokens}: {regex_first}"
+            );
+
+            // Parallel 32-row batch (> 8 KiB on 4 threads): earliest failing row still wins!
+            let mut par_model_first = vec![ok_row.as_str(); 32];
+            par_model_first[3] = model_err_row.as_str();
+            par_model_first[25] = regex_err_row.as_str();
+            let err = pool
+                .install(|| tokenizer.encode_batch_ragged(&par_model_first, add_special_tokens))
+                .unwrap_err();
+            assert!(
+                matches!(err, crate::Error::Model(_)),
+                "parallel model-first special={add_special_tokens}: {err}"
+            );
+
+            let mut par_regex_first = vec![ok_row.as_str(); 32];
+            par_regex_first[3] = regex_err_row.as_str();
+            par_regex_first[25] = model_err_row.as_str();
+            let err = pool
+                .install(|| tokenizer.encode_batch_ragged(&par_regex_first, add_special_tokens))
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    crate::Error::PreTokenizer(crate::pre_tokenizers::Error::Regex(_))
+                ),
+                "parallel regex-first special={add_special_tokens}: {err}"
+            );
         }
     }
 }

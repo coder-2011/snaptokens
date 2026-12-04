@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -40,6 +40,9 @@ pub enum TemplatePiece {
         type_id: u32,
     },
 }
+
+/// Prefix and suffix special token IDs wrapped around a single encoded sequence.
+pub type SimpleSingleWrap<'a> = (Cow<'a, [u32]>, Cow<'a, [u32]>);
 
 /// Token IDs with the aligned per-token metadata produced by post-processing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,6 +224,50 @@ impl TemplateProcessing {
             }
         })
     }
+
+    fn as_simple_single_wrap(&self) -> Option<SimpleSingleWrap<'_>> {
+        let mut seen_a = false;
+        let mut prefix: Cow<'_, [u32]> = Cow::Borrowed(&[]);
+        let mut suffix: Cow<'_, [u32]> = Cow::Borrowed(&[]);
+        for piece in &self.single {
+            match piece {
+                TemplatePiece::Sequence {
+                    id: SequenceId::A, ..
+                } => {
+                    if seen_a {
+                        return None;
+                    }
+                    seen_a = true;
+                }
+                TemplatePiece::Sequence {
+                    id: SequenceId::B, ..
+                } => return None,
+                TemplatePiece::SpecialToken { id, .. } => {
+                    if let Some(ids) = self.special_tokens.get(id)
+                        && !ids.is_empty()
+                    {
+                        let target = if seen_a { &mut suffix } else { &mut prefix };
+                        let prev = std::mem::replace(target, Cow::Borrowed(&[]));
+                        *target = concat_wrap(prev, Cow::Borrowed(ids.as_slice()));
+                    }
+                }
+            }
+        }
+        seen_a.then_some((prefix, suffix))
+    }
+}
+
+fn concat_wrap<'a>(left: Cow<'a, [u32]>, right: Cow<'a, [u32]>) -> Cow<'a, [u32]> {
+    if left.is_empty() {
+        return right;
+    }
+    if right.is_empty() {
+        return left;
+    }
+    let mut combined = Vec::with_capacity(left.len() + right.len());
+    combined.extend_from_slice(&left);
+    combined.extend_from_slice(&right);
+    Cow::Owned(combined)
 }
 
 /// A supported token-ID post-processing step.
@@ -254,6 +301,28 @@ impl PostProcessor {
                     .map(Self::from_config)
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(Self::Sequence(steps))
+            }
+        }
+    }
+
+    /// Returns `(prefix, suffix)` token IDs when single-sequence post-processing
+    /// simply wraps encoded IDs as `prefix + encoded + suffix`.
+    ///
+    /// Returns `None` for templates that drop, repeat, or otherwise restructure
+    /// the primary sequence.
+    pub fn as_simple_single_wrap(&self) -> Option<SimpleSingleWrap<'_>> {
+        match self {
+            Self::ByteLevel => Some((Cow::Borrowed(&[]), Cow::Borrowed(&[]))),
+            Self::TemplateProcessing(tp) => tp.as_simple_single_wrap(),
+            Self::Sequence(steps) => {
+                let mut prefix: Cow<'_, [u32]> = Cow::Borrowed(&[]);
+                let mut suffix: Cow<'_, [u32]> = Cow::Borrowed(&[]);
+                for step in steps {
+                    let (step_prefix, step_suffix) = step.as_simple_single_wrap()?;
+                    prefix = concat_wrap(step_prefix, prefix);
+                    suffix = concat_wrap(suffix, step_suffix);
+                }
+                Some((prefix, suffix))
             }
         }
     }
@@ -997,5 +1066,150 @@ mod tests {
         assert_eq!(out.ids, vec![0, 1, 1, 0]);
         assert_eq!(out.type_ids, vec![0, 0, 1, 1]);
         assert_eq!(out.special_tokens_mask, vec![0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn as_simple_single_wrap_matches_post_process_single() {
+        let seq_a = |type_id| TemplatePiece::Sequence {
+            id: SequenceId::A,
+            type_id,
+        };
+        let sp = |id: &str, type_id| TemplatePiece::SpecialToken {
+            id: id.into(),
+            type_id,
+        };
+        let specials = HashMap::from([
+            ("<s>".to_string(), vec![1]),
+            ("</s>".to_string(), vec![2]),
+            ("[CLS]".to_string(), vec![101]),
+            ("[SEP]".to_string(), vec![102]),
+            ("<multi>".to_string(), vec![7, 8]),
+            ("<empty>".to_string(), vec![]),
+        ]);
+        let tp = |single| {
+            PostProcessor::TemplateProcessing(TemplateProcessing {
+                single,
+                pair: vec![],
+                special_tokens: specials.clone(),
+            })
+        };
+
+        let cases: Vec<(PostProcessor, Vec<u32>, Vec<u32>, bool)> = vec![
+            (PostProcessor::ByteLevel, vec![], vec![], true),
+            (tp(vec![seq_a(0)]), vec![], vec![], true),
+            (tp(vec![sp("<s>", 0), seq_a(0)]), vec![1], vec![], true),
+            (tp(vec![seq_a(0), sp("</s>", 1)]), vec![], vec![2], true),
+            (
+                tp(vec![sp("[CLS]", 0), seq_a(1), sp("[SEP]", 1)]),
+                vec![101],
+                vec![102],
+                true,
+            ),
+            (
+                tp(vec![
+                    sp("<missing>", 0),
+                    sp("<empty>", 0),
+                    sp("<s>", 0),
+                    seq_a(0),
+                ]),
+                vec![1],
+                vec![],
+                true,
+            ),
+            (
+                tp(vec![
+                    sp("<s>", 0),
+                    sp("<multi>", 0),
+                    seq_a(0),
+                    sp("</s>", 0),
+                    sp("[SEP]", 0),
+                ]),
+                vec![1, 7, 8],
+                vec![2, 102],
+                false,
+            ),
+            (PostProcessor::Sequence(vec![]), vec![], vec![], true),
+            (
+                PostProcessor::Sequence(vec![
+                    PostProcessor::ByteLevel,
+                    tp(vec![sp("<s>", 0), seq_a(0)]),
+                    PostProcessor::ByteLevel,
+                ]),
+                vec![1],
+                vec![],
+                true,
+            ),
+            // Outer step wraps inner step: p_outer ++ p_inner and s_inner ++ s_outer.
+            (
+                PostProcessor::Sequence(vec![
+                    tp(vec![sp("<s>", 0), seq_a(0), sp("</s>", 0)]),
+                    tp(vec![sp("[CLS]", 0), seq_a(0), sp("[SEP]", 0)]),
+                ]),
+                vec![101, 1],
+                vec![2, 102],
+                false,
+            ),
+        ];
+
+        for (pp, expected_prefix, expected_suffix, expect_borrowed) in cases {
+            let (prefix, suffix) = pp
+                .as_simple_single_wrap()
+                .unwrap_or_else(|| panic!("expected wrap for {pp:?}"));
+            assert_eq!(prefix.as_ref(), expected_prefix.as_slice());
+            assert_eq!(suffix.as_ref(), expected_suffix.as_slice());
+            if expect_borrowed {
+                assert!(
+                    matches!(prefix, Cow::Borrowed(_)),
+                    "expected borrowed prefix"
+                );
+                assert!(
+                    matches!(suffix, Cow::Borrowed(_)),
+                    "expected borrowed suffix"
+                );
+            }
+            for payload in [vec![], vec![10, 20, 30]] {
+                let mut wrapped = prefix.to_vec();
+                wrapped.extend_from_slice(&payload);
+                wrapped.extend_from_slice(&suffix);
+                assert_eq!(wrapped, pp.post_process_single(payload, true));
+            }
+        }
+    }
+
+    #[test]
+    fn as_simple_single_wrap_rejects_non_wrapping_templates() {
+        let tp = |single| {
+            PostProcessor::TemplateProcessing(TemplateProcessing {
+                single,
+                pair: vec![],
+                special_tokens: HashMap::from([("<s>".to_string(), vec![1])]),
+            })
+        };
+        let seq_a = TemplatePiece::Sequence {
+            id: SequenceId::A,
+            type_id: 0,
+        };
+        let seq_b = TemplatePiece::Sequence {
+            id: SequenceId::B,
+            type_id: 0,
+        };
+        let bos = TemplatePiece::SpecialToken {
+            id: "<s>".into(),
+            type_id: 0,
+        };
+
+        for pp in [
+            tp(vec![]),
+            tp(vec![bos.clone()]),
+            tp(vec![seq_b.clone()]),
+            tp(vec![seq_a.clone(), seq_a.clone()]),
+            tp(vec![seq_a.clone(), seq_b]),
+            PostProcessor::Sequence(vec![
+                PostProcessor::ByteLevel,
+                tp(vec![seq_a.clone(), seq_a]),
+            ]),
+        ] {
+            assert_eq!(pp.as_simple_single_wrap(), None, "expected None for {pp:?}");
+        }
     }
 }

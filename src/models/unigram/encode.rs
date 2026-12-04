@@ -26,6 +26,20 @@ impl Tokenizer {
         unigram: &Unigram,
         metaspace: &Metaspace,
     ) -> Result<Option<Vec<u32>>, Error> {
+        let mut ids = Vec::new();
+        if self.try_encode_fused_unigram_into(input, unigram, metaspace, &mut ids)? {
+            return Ok(Some(ids));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn try_encode_fused_unigram_into(
+        &self,
+        input: &str,
+        unigram: &Unigram,
+        metaspace: &Metaspace,
+        out: &mut Vec<u32>,
+    ) -> Result<bool, Error> {
         if input.len() >= pre_tokenized::PARALLEL_INPUT_BYTES
             && pre_tokenized::inner_parallelism_enabled()
             && !self
@@ -38,17 +52,18 @@ impl Tokenizer {
             }
         {
             let segments = self.segment_input(input);
-            let ids = encode_metaspace_raw_partitions(
+            encode_metaspace_raw_partitions_into(
                 unigram,
                 metaspace,
                 self.normalizer.as_ref(),
                 &segments,
                 anchors,
+                out,
             )
             .map_err(Error::Model)?;
-            return Ok(Some(ids));
+            return Ok(true);
         }
-        Ok(None)
+        Ok(false)
     }
 
     pub(crate) fn encode_fused_unigram_pre_tokenized(
@@ -56,20 +71,29 @@ impl Tokenizer {
         unigram: &Unigram,
         metaspace: &Metaspace,
     ) -> Result<Vec<u32>, Error> {
+        let mut ids = Vec::new();
+        Self::encode_fused_unigram_pre_tokenized_into(pts, unigram, metaspace, &mut ids)?;
+        Ok(ids)
+    }
+
+    pub(crate) fn encode_fused_unigram_pre_tokenized_into(
+        pts: &mut PreTokenizedString,
+        unigram: &Unigram,
+        metaspace: &Metaspace,
+        out: &mut Vec<u32>,
+    ) -> Result<(), Error> {
         if pts.buffer().len() >= pre_tokenized::PARALLEL_INPUT_BYTES
             && pre_tokenized::inner_parallelism_enabled()
         {
-            let ids = encode_metaspace_normalized_partitions(unigram, metaspace, pts)
-                .map_err(Error::Model)?;
-            return Ok(ids);
+            return encode_metaspace_normalized_partitions_into(unigram, metaspace, pts, out)
+                .map_err(Error::Model);
         }
         metaspace.pre_tokenize_after_whitespace(pts);
-        let ids = pts
-            .tokenize_batched(|buffer, splits, out| {
-                unigram.append_split_viterbi_ids(buffer, splits, out)
-            })
-            .map_err(Error::Model)?;
-        Ok(ids)
+        pts.tokenize_batched_into(
+            |buffer, splits, out| unigram.append_split_viterbi_ids(buffer, splits, out),
+            out,
+        )
+        .map_err(Error::Model)
     }
 }
 
@@ -118,13 +142,14 @@ fn push_text_partitions<'a>(
 }
 
 // Raw cuts require safe whitespace anchors followed by printable ASCII that normalizes unchanged.
-fn encode_metaspace_raw_partitions(
+fn encode_metaspace_raw_partitions_into(
     unigram: &Unigram,
     metaspace: &Metaspace,
     normalizer: Option<&Normalizer>,
     segments: &[Segment<'_>],
     anchors: &[bool; 128],
-) -> Result<Vec<u32>, String> {
+    out: &mut Vec<u32>,
+) -> Result<(), String> {
     let total_text: usize = segments
         .iter()
         .map(|segment| match segment {
@@ -154,15 +179,16 @@ fn encode_metaspace_raw_partitions(
         }
     }
 
-    encode_metaspace_segment_partitions(unigram, metaspace, normalizer, &partitions)
+    encode_metaspace_segment_partitions_into(unigram, metaspace, normalizer, &partitions, out)
 }
 
 // Cuts after ASCII whitespace preserve words, whose Metaspace transforms are independent.
-fn encode_metaspace_normalized_partitions(
+fn encode_metaspace_normalized_partitions_into(
     unigram: &Unigram,
     metaspace: &Metaspace,
     pts: &PreTokenizedString,
-) -> Result<Vec<u32>, String> {
+    out: &mut Vec<u32>,
+) -> Result<(), String> {
     let buffer = pts.buffer();
     let target = metaspace_partition_target(buffer.len());
 
@@ -185,15 +211,16 @@ fn encode_metaspace_normalized_partitions(
         );
     }
 
-    encode_metaspace_segment_partitions(unigram, metaspace, None, &partitions)
+    encode_metaspace_segment_partitions_into(unigram, metaspace, None, &partitions, out)
 }
 
-fn encode_metaspace_segment_partitions(
+fn encode_metaspace_segment_partitions_into(
     unigram: &Unigram,
     metaspace: &Metaspace,
     normalizer: Option<&Normalizer>,
     partitions: &[Segment<'_>],
-) -> Result<Vec<u32>, String> {
+    out: &mut Vec<u32>,
+) -> Result<(), String> {
     let chunks = pre_tokenized::bpe_pool().install(|| {
         partitions
             .par_iter()
@@ -217,9 +244,9 @@ fn encode_metaspace_segment_partitions(
     })?;
 
     let total: usize = chunks.iter().map(Vec::len).sum();
-    let mut ids = Vec::with_capacity(total);
+    out.reserve(total);
     for chunk in chunks {
-        ids.extend(chunk);
+        out.extend_from_slice(&chunk);
     }
-    Ok(ids)
+    Ok(())
 }
