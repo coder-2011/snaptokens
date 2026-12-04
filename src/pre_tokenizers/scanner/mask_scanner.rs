@@ -71,13 +71,14 @@ struct AsciiMasks {
     pub wt: u64,
     pub n: u64,
     pub hi: u64,
+    // Apostrophes, or C0/DEL control bytes in the DeepSeek specialization.
     pub ap: u64,
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,bmi1,bmi2,lzcnt,popcnt")]
 #[inline]
-fn ascii_masks_avx512(bytes: &[u8], scan: usize) -> AsciiMasks {
+fn ascii_masks_avx512<const DEEPSEEK: bool>(bytes: &[u8], scan: usize) -> AsciiMasks {
     use std::arch::x86_64::*;
     unsafe {
         let v = _mm512_loadu_si512(bytes.as_ptr().add(scan) as *const _);
@@ -97,7 +98,12 @@ fn ascii_masks_avx512(bytes: &[u8], scan: usize) -> AsciiMasks {
             _mm512_cmple_epu8_mask(_mm512_sub_epi8(v, _mm512_set1_epi8(9)), _mm512_set1_epi8(4))
                 & !n;
         let hi = _mm512_movepi8_mask(v) as u64;
-        let ap = _mm512_cmpeq_epi8_mask(v, _mm512_set1_epi8(b'\'' as i8));
+        let ap = if DEEPSEEK {
+            _mm512_cmplt_epi8_mask(v, _mm512_set1_epi8(b' ' as i8))
+                | _mm512_cmpeq_epi8_mask(v, _mm512_set1_epi8(0x7f))
+        } else {
+            _mm512_cmpeq_epi8_mask(v, _mm512_set1_epi8(b'\'' as i8))
+        };
         AsciiMasks {
             l,
             d,
@@ -113,7 +119,7 @@ fn ascii_masks_avx512(bytes: &[u8], scan: usize) -> AsciiMasks {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 #[inline(never)]
-fn ascii_masks_avx2(bytes: &[u8], scan: usize) -> AsciiMasks {
+fn ascii_masks_avx2<const DEEPSEEK: bool>(bytes: &[u8], scan: usize) -> AsciiMasks {
     use std::arch::x86_64::*;
     unsafe {
         let le =
@@ -154,8 +160,14 @@ fn ascii_masks_avx2(bytes: &[u8], scan: usize) -> AsciiMasks {
             le(_mm256_sub_epi8(v1, c9), c4),
         ) & !n;
         let hi = mm(v0, v1); // vpmovmskb takes the sign bit directly
-        let apc = _mm256_set1_epi8(b'\'' as i8);
-        let ap = mm(_mm256_cmpeq_epi8(v0, apc), _mm256_cmpeq_epi8(v1, apc));
+        let ap = if DEEPSEEK {
+            let del = _mm256_set1_epi8(0x7f);
+            let controls = |v| _mm256_or_si256(_mm256_cmpgt_epi8(sp, v), _mm256_cmpeq_epi8(v, del));
+            mm(controls(v0), controls(v1))
+        } else {
+            let apc = _mm256_set1_epi8(b'\'' as i8);
+            mm(_mm256_cmpeq_epi8(v0, apc), _mm256_cmpeq_epi8(v1, apc))
+        };
         AsciiMasks {
             l,
             d,
@@ -845,7 +857,7 @@ fn r50k_batch_masks(bytes: &[u8], scan: usize) -> (u64, u64) {
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,bmi1,bmi2,lzcnt,popcnt")]
 #[inline]
 unsafe fn r50k_batch_masks_avx512(bytes: &[u8], scan: usize) -> (u64, u64) {
-    let masks = ascii_masks_avx512(bytes, scan);
+    let masks = ascii_masks_avx512::<false>(bytes, scan);
     r50k_masks(bytes, scan, masks)
 }
 
@@ -853,7 +865,7 @@ unsafe fn r50k_batch_masks_avx512(bytes: &[u8], scan: usize) -> (u64, u64) {
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 #[inline]
 unsafe fn r50k_batch_masks_avx2(bytes: &[u8], scan: usize) -> (u64, u64) {
-    let masks = ascii_masks_avx2(bytes, scan);
+    let masks = ascii_masks_avx2::<false>(bytes, scan);
     r50k_masks(bytes, scan, masks)
 }
 
@@ -1150,12 +1162,9 @@ fn qwen_masks<const WORD_MARKS: bool, const DIGITS3: bool>(
 
 #[cfg(target_arch = "aarch64")]
 #[inline]
-fn qwen_batch_masks<const WORD_MARKS: bool, const DIGITS3: bool>(
-    bytes: &[u8],
-    scan: usize,
-) -> (u64, u64) {
+fn ascii_masks_neon<const DEEPSEEK: bool>(bytes: &[u8], scan: usize) -> AsciiMasks {
     use std::arch::aarch64::*;
-    debug_assert!(scan + 70 <= bytes.len());
+    debug_assert!(scan + 64 <= bytes.len());
     unsafe {
         let pointer = bytes.as_ptr().add(scan);
         let zero = vdupq_n_u8(0);
@@ -1180,7 +1189,14 @@ fn qwen_batch_masks<const WORD_MARKS: bool, const DIGITS3: bool>(
                 vceqq_u8(value, vdupq_n_u8(b'\r')),
                 vceqq_u8(value, vdupq_n_u8(b'\n')),
             );
-            apostrophes[index] = vceqq_u8(value, vdupq_n_u8(b'\''));
+            apostrophes[index] = if DEEPSEEK {
+                vorrq_u8(
+                    vcltq_u8(value, vdupq_n_u8(b' ')),
+                    vceqq_u8(value, vdupq_n_u8(0x7f)),
+                )
+            } else {
+                vceqq_u8(value, vdupq_n_u8(b'\''))
+            };
             high[index] = vcltzq_s8(vreinterpretq_s8_u8(value));
         }
         let letter = movemask64(letters[0], letters[1], letters[2], letters[3]);
@@ -1203,20 +1219,26 @@ fn qwen_batch_masks<const WORD_MARKS: bool, const DIGITS3: bool>(
                 apostrophes[3],
             )
         };
-        qwen_masks::<WORD_MARKS, DIGITS3>(
-            bytes,
-            scan,
-            AsciiMasks {
-                l: letter,
-                d: digit,
-                s: space,
-                wt: ws & !space & !newline,
-                n: newline,
-                hi: high,
-                ap: apostrophe,
-            },
-        )
+        AsciiMasks {
+            l: letter,
+            d: digit,
+            s: space,
+            wt: ws & !space & !newline,
+            n: newline,
+            hi: high,
+            ap: apostrophe,
+        }
     }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline]
+fn qwen_batch_masks<const WORD_MARKS: bool, const DIGITS3: bool>(
+    bytes: &[u8],
+    scan: usize,
+) -> (u64, u64) {
+    debug_assert!(scan + 70 <= bytes.len());
+    qwen_masks::<WORD_MARKS, DIGITS3>(bytes, scan, ascii_masks_neon::<false>(bytes, scan))
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1239,7 +1261,7 @@ unsafe fn qwen_batch_masks_avx512<const WORD_MARKS: bool, const DIGITS3: bool>(
     bytes: &[u8],
     scan: usize,
 ) -> (u64, u64) {
-    qwen_masks::<WORD_MARKS, DIGITS3>(bytes, scan, ascii_masks_avx512(bytes, scan))
+    qwen_masks::<WORD_MARKS, DIGITS3>(bytes, scan, ascii_masks_avx512::<false>(bytes, scan))
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1249,7 +1271,7 @@ unsafe fn qwen_batch_masks_avx2<const WORD_MARKS: bool, const DIGITS3: bool>(
     bytes: &[u8],
     scan: usize,
 ) -> (u64, u64) {
-    qwen_masks::<WORD_MARKS, DIGITS3>(bytes, scan, ascii_masks_avx2(bytes, scan))
+    qwen_masks::<WORD_MARKS, DIGITS3>(bytes, scan, ascii_masks_avx2::<false>(bytes, scan))
 }
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
@@ -2065,7 +2087,7 @@ fn batch_masks_avx512<F: MaskFlavor>(bytes: &[u8], scan: usize) -> (u64, u64) {
             return (0, u64::MAX);
         }
     }
-    let am = ascii_masks_avx512(bytes, scan);
+    let am = ascii_masks_avx512::<false>(bytes, scan);
     let ax = ascii_extra_avx512(bytes, scan);
     if F::SIMD_UNICODE
         && (am.hi != 0
@@ -2098,7 +2120,7 @@ fn batch_masks_avx2<F: MaskFlavor>(bytes: &[u8], scan: usize) -> (u64, u64) {
             return (0, u64::MAX);
         }
     }
-    let am = ascii_masks_avx2(bytes, scan);
+    let am = ascii_masks_avx2::<false>(bytes, scan);
     let ax = ascii_extra_avx2(bytes, scan);
     if F::SIMD_UNICODE
         && (am.hi != 0
@@ -2302,4 +2324,351 @@ pub(super) fn for_each_match_into<
 fn walk<S: MaskScheme, E: FusedPieceSink>(input: &str, sink: &mut E) {
     let mut state = MaskState::new(0);
     state.for_each_span::<S>(input, sink);
+}
+
+// DeepSeek first isolates numbers and CJK, then applies its main pattern. A
+// window starts at a known piece boundary, so three-digit groups need no carry.
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[inline(always)]
+fn deepseek_ascii_ends(masks: AsciiMasks, shift: u32, last_block: bool) -> (u64, bool) {
+    // Keep original lane positions, even in the backwards-loaded final
+    // window, and only consider ASCII bytes at and after the known boundary.
+    let start = 1u64 << shift;
+    let from_start = start.wrapping_neg();
+    let hi = masks.hi & from_start;
+    let eof = hi == 0 && last_block;
+    let live = (hi.wrapping_sub(1) & !hi) & from_start;
+    let l = masks.l & live;
+    let d = masks.d & live;
+    let n = masks.n & live;
+    let s = masks.s & live;
+    let w = (masks.wt | masks.n | masks.s) & live;
+    let other = masks.ap & live & !w;
+    let p = live & !(l | d | w | other);
+
+    let p_starts = p & !((p | s) << 1);
+    let optional_prefix = other | (w & !n) | p_starts;
+    let word_starts = l & !(l << 1);
+    // A punctuation byte prefixes ASCII letters only if it starts its own
+    // piece. The end of a punctuation run (including `space + punct`) can't.
+    let prefixes = (word_starts >> 1) & optional_prefix;
+    let word_starts = (word_starts & !(prefixes << 1)) | prefixes;
+
+    let digits = if d & (d << 1) & (d << 2) & (d << 3) != 0 {
+        digit_run_splits3(d)
+    } else {
+        d & !(d << 1)
+    };
+    let gap_starts = other & !(other << 1);
+
+    // Punctuation absorbs its contiguous CR/LF suffix. The remaining whitespace
+    // matches through the last CR/LF in each run; a non-newline suffix leaves
+    // its last byte before non-whitespace, unless isolated by the number stage.
+    let punct_newline = n & (p << 1);
+    let w = if punct_newline == 0 {
+        w
+    } else {
+        w & !smear_up(punct_newline, n)
+    };
+    let live_newlines = n & w;
+    let mut after_newline = w & !n & (live_newlines << 1);
+    if after_newline != 0 {
+        after_newline &= !smear_down(live_newlines >> 1, w);
+        if !eof {
+            // A trailing whitespace run can still have another newline off the
+            // window. Its start is stable, but its last newline is not yet known.
+            let non_ws = live & !w;
+            let trailing_ws_start = 64 - non_ws.leading_zeros();
+            after_newline &= !u64::MAX.unbounded_shl(trailing_ws_start);
+        }
+    }
+    let last_ws = w & !n & ((live & !(w | d)) >> 1);
+    let ws_starts = (w & !(w << 1)) | after_newline | last_ws;
+    let starts = (word_starts | p_starts | digits | gap_starts | ws_starts) & !start;
+    (starts, eof)
+}
+
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[inline(always)]
+fn smear_down(seed: u64, within: u64) -> u64 {
+    let mut a = seed & within;
+    let mut m = within;
+    let mut sh = 1u32;
+    while sh < 64 {
+        a |= (a >> sh) & m;
+        m &= m >> sh;
+        sh <<= 1;
+    }
+    a
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vl,bmi1,bmi2,lzcnt,popcnt")]
+unsafe fn deepseek_masks_avx512(bytes: &[u8], scan: usize, shift: u32) -> (u64, bool) {
+    deepseek_ascii_ends(
+        ascii_masks_avx512::<true>(bytes, scan),
+        shift,
+        scan + 64 == bytes.len(),
+    )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
+unsafe fn deepseek_masks_avx2(bytes: &[u8], scan: usize, shift: u32) -> (u64, bool) {
+    deepseek_ascii_ends(
+        ascii_masks_avx2::<true>(bytes, scan),
+        shift,
+        scan + 64 == bytes.len(),
+    )
+}
+
+#[inline(never)]
+pub(in crate::pre_tokenizers) fn for_each_deepseek_piece_into(
+    input: &str,
+    sink: &mut impl FusedPieceSink,
+) {
+    if input.len() >= 64 {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if avx512_scanner_available() {
+                return walk_deepseek(input, sink, |bytes, scan, shift| unsafe {
+                    deepseek_masks_avx512(bytes, scan, shift)
+                });
+            }
+            if avx2_scanner_available() {
+                return walk_deepseek(input, sink, |bytes, scan, shift| unsafe {
+                    deepseek_masks_avx2(bytes, scan, shift)
+                });
+            }
+        }
+        #[cfg(target_arch = "aarch64")]
+        return walk_deepseek(input, sink, |bytes, scan, shift| {
+            deepseek_ascii_ends(
+                ascii_masks_neon::<true>(bytes, scan),
+                shift,
+                scan + 64 == bytes.len(),
+            )
+        });
+    }
+    super::for_each_deepseek_piece(input, |start, end| unsafe {
+        sink.push_piece(input, start, end)
+    });
+}
+
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[inline(always)]
+fn walk_deepseek(
+    input: &str,
+    sink: &mut impl FusedPieceSink,
+    batch_masks: impl Fn(&[u8], usize, u32) -> (u64, bool),
+) {
+    let bytes = input.as_bytes();
+    let last_block = bytes.len() - 64;
+    let mut pos = 0;
+    while pos < bytes.len() {
+        if bytes[pos].is_ascii() {
+            // Restart at the last proved boundary. A final short window reuses
+            // the last 64 readable bytes and discards the lanes before `pos`.
+            let scan = pos.min(last_block);
+            let (ends, eof) = batch_masks(bytes, scan, (pos - scan) as u32);
+            if ends != 0 {
+                unsafe { sink.push_mask(input, scan, &mut pos, ends) };
+            }
+            if eof {
+                // The final end is one past the rightmost lane.
+                if pos < bytes.len() {
+                    unsafe { sink.push_piece(input, pos, bytes.len()) };
+                }
+                return;
+            }
+            if ends != 0 {
+                continue;
+            }
+        }
+        // A Unicode piece or an unresolved piece covering the whole ASCII
+        // prefix: advance that one piece and restart SIMD at its exact end.
+        let end = advance_deepseek_mask_fallback(input, pos);
+        unsafe { sink.push_piece(input, pos, end) };
+        pos = end;
+    }
+}
+
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[inline(never)]
+fn advance_deepseek_mask_fallback(input: &str, pos: usize) -> usize {
+    super::advance_deepseek_piece(input, pos)
+}
+
+#[cfg(test)]
+mod deepseek_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Boundaries {
+        ends: Vec<usize>,
+        masked_pieces: u32,
+    }
+
+    impl FusedPieceSink for Boundaries {
+        unsafe fn push_piece(&mut self, input: &str, start: usize, end: usize) {
+            assert_eq!(start, self.ends.last().copied().unwrap_or(0));
+            assert!(start < end && input.is_char_boundary(end));
+            self.ends.push(end);
+        }
+
+        unsafe fn push_mask(
+            &mut self,
+            input: &str,
+            mask_base: usize,
+            start: &mut usize,
+            mut mask: u64,
+        ) {
+            self.masked_pieces += mask.count_ones();
+            while mask != 0 {
+                let end = mask_base + mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                unsafe { self.push_piece(input, *start, end) };
+                *start = end;
+            }
+        }
+    }
+
+    fn compare_scalar(input: &str) -> Boundaries {
+        let mut scalar = Vec::new();
+        super::super::for_each_deepseek_piece(input, |_, end| scalar.push(end));
+        let mut batches = Boundaries::default();
+        for_each_deepseek_piece_into(input, &mut batches);
+        assert_eq!(batches.ends, scalar, "{input:?}");
+        // Exercise AVX2 even when the public dispatcher would prefer AVX-512.
+        #[cfg(target_arch = "x86_64")]
+        if input.len() >= 64 && avx512_scanner_available() && avx2_scanner_available() {
+            let mut avx2 = Boundaries::default();
+            walk_deepseek(input, &mut avx2, |bytes, scan, shift| unsafe {
+                deepseek_masks_avx2(bytes, scan, shift)
+            });
+            assert_eq!(avx2.ends, scalar, "AVX2: {input:?}");
+        }
+        batches
+    }
+
+    #[test]
+    fn deepseek_mask_exhausts_ascii_classes_and_byte_pairs_at_seams() {
+        // Letter, digit, space, CR/LF, other whitespace, punctuation, other.
+        // The initial digits place each sequence across the first window seam.
+        let alphabet = ['A', '9', ' ', '\r', '\t', '!', '\0'];
+        let mut input = "123".repeat(20);
+        for mut index in 0..alphabet.len().pow(6) {
+            input.truncate(60);
+            for _ in 0..6 {
+                input.push(alphabet[index % alphabet.len()]);
+                index /= alphabet.len();
+            }
+            input.push_str("Z!123\n  \ra");
+            compare_scalar(&input);
+        }
+        for first in 0..=127 {
+            for second in 0..=127 {
+                input.truncate(60);
+                input.push_str(". \n");
+                input.push(char::from(first));
+                input.push(char::from(second));
+                input.push_str("Aa一\u{301}343 É!");
+                compare_scalar(&input);
+            }
+        }
+    }
+
+    fn seam_inputs() -> Vec<String> {
+        let mut inputs = Vec::new();
+        for prefix in 52..=68 {
+            for transition in [
+                "987654321987654321２٥৭3",
+                " !a !!b !abcd\u{301} À \u{301}c",
+                ".\r\n\r  \r\n \t\r\n  \t!z",
+                " \r  \t\n \t\r\n \t  12  3\t  !z\n   ",
+                "  一龥ぁあ・カナ゛zzz \u{301}é \u{200b}!a",
+                "\0\u{7f}a \u{2029}a\u{2003}\u{2003}☃\u{0300}ab",
+            ] {
+                // Place the transition around the vector edge, then test it
+                // again near EOF (including a backwards-loaded final window).
+                let input = format!("{}{transition}", "0".repeat(prefix));
+                inputs.push(format!("{input}{}", " end 12 ?!?\r\n".repeat(9)));
+                inputs.push(input);
+            }
+        }
+        for atom in ["a", "1", "?", " ", "\0", " \n", "!\r\n", "\t ", "一"] {
+            let run = atom.repeat(180);
+            inputs.push(format!("First 123?{run}é0 !a"));
+        }
+        inputs
+    }
+
+    #[test]
+    fn deepseek_mask_matches_scalar_and_batches_ascii() {
+        for input in seam_inputs() {
+            compare_scalar(&input);
+        }
+        let input = "Plain ASCII with ~punctuation and triples 456789.\r\n".repeat(100);
+        let batches = compare_scalar(&input);
+        if simd_scanner_available() {
+            assert!(batches.masked_pieces as usize >= batches.ends.len() - 1);
+        }
+    }
+
+    #[test]
+    #[ignore = "set SNAPTOKENS_DEEPSEEK_FIXTURES to a directory with DeepSeek V3.2 and R1 tokenizer.json files"]
+    fn deepseek_mask_matches_hf_tokenizers_0222() {
+        use tokenizers::pre_tokenizers::PreTokenizerWrapper;
+        use tokenizers::{OffsetReferential, OffsetType, PreTokenizedString, PreTokenizer};
+
+        let fixtures =
+            std::path::PathBuf::from(std::env::var_os("SNAPTOKENS_DEEPSEEK_FIXTURES").unwrap());
+        let mut inputs = seam_inputs();
+        inputs.push(
+            "English with 10000003 and @tag, #title.\n\n  \t !a ¿cómo está? 中文日本語.\r\n"
+                .repeat(500),
+        );
+        if let Some(path) = std::env::var_os("SNAPTOKENS_DEEPSEEK_CORPUS") {
+            let bytes = std::fs::read(path).unwrap();
+            for chunk in bytes.chunks(1024 * 1024).take(4) {
+                inputs.push(String::from_utf8_lossy(chunk).into_owned());
+            }
+        }
+        for name in ["deepseek-v3-2", "deepseek-r1"] {
+            let path = fixtures.join(format!("{name}.json"));
+            let ours = crate::Tokenizer::load_file(&path).unwrap();
+            let hf = tokenizers::Tokenizer::from_file(&path).unwrap();
+            let mut config: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let mut splits = config["pre_tokenizer"].take();
+            splits["pretokenizers"].as_array_mut().unwrap().truncate(3);
+            let hf_splits: PreTokenizerWrapper = serde_json::from_value(splits).unwrap();
+            for (index, input) in inputs.iter().enumerate() {
+                let runs = compare_scalar(input);
+                let mut hf_runs = PreTokenizedString::from(input.as_str());
+                hf_splits.pre_tokenize(&mut hf_runs).unwrap();
+                let hf_ends: Vec<_> = hf_runs
+                    .get_splits(OffsetReferential::Original, OffsetType::Byte)
+                    .into_iter()
+                    .map(|(_, (_, end), _)| end)
+                    .collect();
+                assert!(
+                    runs.ends == hf_ends,
+                    "{name} input {index}: split boundaries diverged"
+                );
+                let hf_ids = hf.encode(input.as_str(), false).unwrap();
+                let ids = ours.encode(input, false).unwrap();
+                assert!(
+                    ids == hf_ids.get_ids(),
+                    "{name} input {index}: token IDs diverged"
+                );
+            }
+            let short: Vec<_> = inputs
+                .iter()
+                .filter(|input| input.len() < 4096)
+                .map(String::as_str)
+                .collect();
+            crate::pre_tokenizers::assert_encodings_match(&ours, &hf, &short);
+        }
+    }
 }
