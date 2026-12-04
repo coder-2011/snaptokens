@@ -357,6 +357,95 @@ mod tests {
     use super::super::{pack_pair, tests::test_bpe};
 
     #[test]
+    fn packed_arena_requires_utf8_and_scalar_boundaries() {
+        let mut bmp = vec![INVALID_TOKEN; 0x10000];
+        for ch in ["é", "▁", "🦀"] {
+            for split in 1..ch.len() as u32 {
+                let offsets = vec![0, split, ch.len() as u32];
+                let result =
+                    PackedVocabulary::from_parts(ch.as_bytes().to_vec(), offsets, &mut bmp);
+                assert_eq!(
+                    result.err().as_deref(),
+                    Some("invalid .st vocabulary utf-8")
+                );
+            }
+        }
+        for pos in 0..3 {
+            let mut bytes = b"abc".to_vec();
+            bytes[pos] = 0xff;
+            let result = PackedVocabulary::from_parts(bytes, vec![0, 1, 2, 3], &mut bmp);
+            assert_eq!(
+                result.err().as_deref(),
+                Some("invalid .st vocabulary utf-8")
+            );
+        }
+    }
+
+    #[test]
+    fn packed_arena_records_every_bmp_scalar_and_no_partial_tokens() {
+        let mut expected = vec![INVALID_TOKEN; 0x10000];
+        let mut text = String::new();
+        let mut offsets = vec![0];
+        for (id, ch) in (0..=0xffff).filter_map(char::from_u32).enumerate() {
+            expected[ch as usize] = id as u32;
+            text.push(ch);
+            offsets.push(text.len() as u32);
+        }
+        // None of these may overwrite any entry, including at offset == bytes.len().
+        for token in ["ab", "abc", "éa", "aé", "🦀", ""] {
+            text.push_str(token);
+            offsets.push(text.len() as u32);
+        }
+        let mut bmp = vec![INVALID_TOKEN; 0x10000];
+        PackedVocabulary::from_parts(text.into_bytes(), offsets, &mut bmp).unwrap();
+        assert_eq!(bmp, expected);
+    }
+
+    #[test]
+    fn cached_lookup_checks_every_large_arena_hash_and_id() {
+        let tokens: Vec<_> = (0..16_384).map(|i| i.to_string()).collect();
+        let tokens: Vec<_> = tokens.iter().map(String::as_str).collect();
+        let arena = PackedVocabulary::from_strings(&tokens).unwrap();
+        let original = VocabLookup::from_arena(&arena).unwrap();
+        let mut slots = Vec::new();
+        let mut hashes = Vec::new();
+        let mut ids = Vec::new();
+        for (slot, (&hash, &id)) in original
+            .hashes
+            .iter()
+            .zip(original.ids.iter())
+            .enumerate()
+            .rev()
+        {
+            if hash != EMPTY_VOCAB_HASH {
+                slots.push(slot as u32);
+                hashes.push(hash);
+                ids.push(id);
+            }
+        }
+        let restore = |hashes: &[u64], ids: &[u32]| {
+            VocabLookup::from_cached_slots(
+                &arena,
+                original.hashes.len() as u32,
+                &slots,
+                hashes,
+                ids,
+            )
+        };
+        let restored = restore(&hashes, &ids).unwrap();
+        assert_eq!(original.hashes.as_slice(), restored.hashes.as_slice());
+        assert_eq!(original.ids.as_slice(), restored.ids.as_slice());
+        // Changing a high bit leaves the home slot unchanged at this capacity.
+        *hashes.last_mut().unwrap() ^= 1 << 63;
+        assert!(restore(&hashes, &ids).is_err());
+        *hashes.last_mut().unwrap() ^= 1 << 63;
+        ids[0] = ids[1];
+        assert!(restore(&hashes, &ids).is_err());
+        ids[0] = u32::MAX;
+        assert!(restore(&hashes, &ids).is_err());
+    }
+
+    #[test]
     fn bmp_tables_only_contain_whole_bmp_tokens() {
         let model: Bpe = serde_json::from_value(serde_json::json!({
             "vocab": {"\0":0,"é":1,"中":2,"\u{ffff}":3,"😀":4,"éa":5,"aé":6,"ab":7,"éé":8,"":9},
