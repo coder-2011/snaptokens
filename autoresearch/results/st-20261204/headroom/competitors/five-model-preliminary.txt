@@ -2,7 +2,7 @@
 ==================== GPT-OSS (snaptokens 86dcfea1 vs gigatoken 0.11 vs fastokens 0.3.7 vs HF 1.0rc5) ====================
   [gigatoken unsupported on gpt-oss: Failed to parse tokenizer JSON: Invalid JSON value at line 1 column 1
 
-	/home/na
+	[path redacted]
 	^.......
 
 
@@ -25,7 +25,7 @@ Location:
 ==================== QWEN-3 (snaptokens 86dcfea1 vs gigatoken 0.11 vs fastokens 0.3.7 vs HF 1.0rc5) ====================
   [gigatoken unsupported on qwen-3: Failed to parse tokenizer JSON: Invalid JSON value at line 1 column 1
 
-	/home/na
+	[path redacted]
 	^.......
 
 
@@ -48,7 +48,7 @@ Location:
 ==================== DEEPSEEK-V3-2 (snaptokens 86dcfea1 vs gigatoken 0.11 vs fastokens 0.3.7 vs HF 1.0rc5) ====================
   [gigatoken unsupported on deepseek-v3-2: Failed to parse tokenizer JSON: Invalid JSON value at line 1 column 1
 
-	/home/na
+	[path redacted]
 	^.......
 
 
@@ -71,7 +71,7 @@ Location:
 ==================== GEMMA-3 (snaptokens 86dcfea1 vs gigatoken 0.11 vs fastokens 0.3.7 vs HF 1.0rc5) ====================
   [gigatoken unsupported on gemma-3: Failed to parse tokenizer JSON: Invalid JSON value at line 1 column 1
 
-	/home/na
+	[path redacted]
 	^.......
 
 
@@ -94,7 +94,7 @@ Location:
 ==================== T5-BASE (snaptokens 86dcfea1 vs gigatoken 0.11 vs fastokens 0.3.7 vs HF 1.0rc5) ====================
   [gigatoken unsupported on t5-base: Failed to parse tokenizer JSON: Invalid JSON value at line 1 column 1
 
-	/home/na
+	[path redacted]
 	^.......
 
 

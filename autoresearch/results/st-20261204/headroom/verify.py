@@ -11,7 +11,7 @@ manifest = json.loads((here / 'manifest.json').read_text())
 for name, count in [('gpt-oss-isolated', 9), ('four-model-rotating', 32),
                     ('five-model-preliminary', 55), ('repeated-input', 37)]:
     data = (here / 'competitors' / (name + '.txt')).read_bytes()
-    assert hashlib.sha256(data).hexdigest() == manifest[name]['original_stdout_sha256']
+    assert hashlib.sha256(data).hexdigest() == manifest[name].get('archived_stdout_sha256', manifest[name]['original_stdout_sha256'])
     assert sum(b'|' in line and bool(re.search(rb'\dus\b', line)) for line in data.splitlines()) == count
     compile((here / 'competitors' / (name + '.py')).read_bytes(), name, 'exec')
 profiles = sorted((here / 'profiles').glob('*.txt'))

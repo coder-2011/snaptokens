@@ -1,0 +1,50 @@
+{
+  "seed": 48215,
+  "max_input_bytes": 512,
+  "binary_base": "existing experimental artifacts; no attested source commit, not merged main",
+  "log_scope": "Original logs retained locally, not distributed. Checksums identify originals, not a retrieval URI. Only final execution-count lines are archived in completions.csv. A 100-run smoke preceded 10000 runs on each target; not independent campaigns.",
+  "runs": [
+    {
+      "target": "fuzz_encode",
+      "executions": 100,
+      "seconds": 0,
+      "original_log_sha256": "53ab799953e5325b455ea15efbfae8466a11419db9a39ea0cabcba2ab5603141",
+      "binary_sha256": "fa6eacc1deb4dcf295404d9a207d9dd4bf7caea7f510ae23a522c7ba1bb87011"
+    },
+    {
+      "target": "fuzz_encode",
+      "executions": 10000,
+      "seconds": 67,
+      "original_log_sha256": "7af4ddb6f122363ae9673bee22d221081137ed104adacdc97dc4bc36b5e2e01f",
+      "binary_sha256": "fa6eacc1deb4dcf295404d9a207d9dd4bf7caea7f510ae23a522c7ba1bb87011"
+    },
+    {
+      "target": "fuzz_roundtrip",
+      "executions": 100,
+      "seconds": 0,
+      "original_log_sha256": "6de3de60b3e7ab837baee4b3d82f55215d4d0a13c6f83b897f5faf8aba7a1d76",
+      "binary_sha256": "b77dd13f315a7dd0b57bc5ccc5007669aed574f939f41b8e792a545c52c32f40"
+    },
+    {
+      "target": "fuzz_roundtrip",
+      "executions": 10000,
+      "seconds": 9,
+      "original_log_sha256": "dcd32b884ac3e3391e9926e3caf8a9fb5db9f6b0d479e92d2993d189447df0cc",
+      "binary_sha256": "b77dd13f315a7dd0b57bc5ccc5007669aed574f939f41b8e792a545c52c32f40"
+    },
+    {
+      "target": "fuzz_unigram",
+      "executions": 100,
+      "seconds": 1,
+      "original_log_sha256": "eb08b2c62d9d93e105be12b49cbb46699b5214fee64fae6cb211bd8ac7076df8",
+      "binary_sha256": "89965208e03484b1a1223512f84f33a831caafaf638d80ade34ee845741dd7ab"
+    },
+    {
+      "target": "fuzz_unigram",
+      "executions": 10000,
+      "seconds": 265,
+      "original_log_sha256": "ffcb0fbe072444bd53e435620272f57c6516f9af5427ddf9f2096b211d8b38f8",
+      "binary_sha256": "89965208e03484b1a1223512f84f33a831caafaf638d80ade34ee845741dd7ab"
+    }
+  ]
+}

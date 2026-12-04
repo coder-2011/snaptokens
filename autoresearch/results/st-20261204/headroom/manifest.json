@@ -18,10 +18,11 @@
     "original_exit_code": 0
   },
   "five-model-preliminary": {
-    "source": "historical benchmark stdout (byte-for-byte), with companion harness body (paths parameterized; isolated runner overrides child environment keys)",
+    "source": "Historical stdout with five truncated local-path excerpts redacted from parser diagnostics; numerical rows unchanged. Original and archived hashes recorded separately. Companion script uses parameterized paths.",
     "original_stdout_sha256": "1995ba9cacb39f1d7c8e2f2ad9486a539586e7975ecc0dca57eb2bb23607073c",
     "original_command_sha256": "1738bb1a651b86a296d909bd86bb7fd27d1e4cc50a273a691287801179a7960d",
-    "original_exit_code": 0
+    "original_exit_code": 0,
+    "archived_stdout_sha256": "f1fca69aed783fbd9e8033e9d62ed79bc2edd02de9284826833e0cab33b3ca82"
   },
   "wave1-profile-f6b1afcd.txt": {
     "source": "original text log; archive starts at first PROFILE, build chatter omitted",

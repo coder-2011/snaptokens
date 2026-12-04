@@ -19,3 +19,4 @@ hashed-follow-up,fuzz_encode,10000,67,Done 10000 runs in 67 second(s),fa6eacc1de
 hashed-follow-up,fuzz_roundtrip,100,0,Done 100 runs in 0 second(s),b77dd13f315a7dd0b57bc5ccc5007669aed574f939f41b8e792a545c52c32f40
 hashed-follow-up,fuzz_roundtrip,10000,9,Done 10000 runs in 9 second(s),b77dd13f315a7dd0b57bc5ccc5007669aed574f939f41b8e792a545c52c32f40
 hashed-follow-up,fuzz_unigram,100,1,Done 100 runs in 1 second(s),89965208e03484b1a1223512f84f33a831caafaf638d80ade34ee845741dd7ab
+hashed-follow-up,fuzz_unigram,10000,265,Done 10000 runs in 265 second(s),89965208e03484b1a1223512f84f33a831caafaf638d80ade34ee845741dd7ab

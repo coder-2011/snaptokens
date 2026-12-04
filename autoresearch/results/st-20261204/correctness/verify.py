@@ -56,6 +56,11 @@ if __name__ == '__main__':
         assert statuses['rust'] == 'success' and statuses['benchmark-harness'] == 'failure'
     rows = list(csv.DictReader(lines('native/completions.csv')))
     assert len([r for r in rows if r['build_group'] == 'original']) == 6
+    follow = records('native/hashed-follow-up.json')['runs']
+    assert len(follow) == 6 and sum(r['executions'] for r in follow) == 30300
+    assert {(r['target'], r['executions'], r['binary_sha256']) for r in follow} == {
+        (r['target'], int(r['executions']), r['binary_sha256'])
+        for r in rows if r['build_group'] == 'hashed-follow-up'}
     for row in rows:
         assert row['completion_line'] == f"Done {row['executions']} runs in {row['seconds']} second(s)"
         if row['build_group'] == 'hashed-follow-up':
