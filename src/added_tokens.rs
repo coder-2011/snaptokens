@@ -13,6 +13,8 @@ use crate::{json_structs::AddedTokenConfig, normalizers::Normalizer, unchecked_v
 struct AddedTokenMatcher {
     daac: DoubleArrayAhoCorasick<u32>,
     start_bytes: Vec<u8>,
+    // `start_set[byte]` is true when some token starts with `byte`.
+    start_set: [bool; 256],
     // Bit `first << 8 | second` is set when some token can start with those two bytes.
     start_pairs: Box<[u64; 1024]>,
     shared_prefix: Option<[u8; 2]>,
@@ -63,6 +65,7 @@ impl AddedTokenMatcher {
         Ok(Some(Self {
             daac,
             start_bytes,
+            start_set,
             start_pairs,
             shared_prefix,
             max_token_len,
@@ -75,6 +78,16 @@ impl AddedTokenMatcher {
             let pair = usize::from(bytes[pos]) << 8 | usize::from(second);
             self.start_pairs[pair / 64] & (1 << (pair % 64)) != 0
         })
+    }
+
+    // Positions holding a start byte, for sets too large for `memchr3` but sparse enough
+    // that probing each candidate beats a full automaton scan.
+    fn start_positions<'b>(&'b self, bytes: &'b [u8]) -> impl Iterator<Item = usize> + 'b {
+        bytes
+            .iter()
+            .enumerate()
+            .filter(|&(_, &byte)| self.start_set[byte as usize])
+            .map(|(index, _)| index)
     }
 
     #[inline]
@@ -118,6 +131,9 @@ impl AddedTokenFlags {
         self.0 & flag != 0
     }
 }
+
+/// Most distinct start bytes whose candidates are probed one by one instead of scanned.
+const MAX_PREFILTER_START_BYTES: usize = 8;
 
 /// Added tokens declared outside the model vocabulary.
 pub struct AddedTokens {
@@ -464,6 +480,9 @@ impl AddedTokens {
                     input.as_bytes(),
                 ),
             ),
+            ..=MAX_PREFILTER_START_BYTES => {
+                self.has_match_prefilter(input, matcher, matcher.start_positions(input.as_bytes()))
+            }
             _ => matcher
                 .daac
                 .leftmost_find_iter(input)
@@ -502,12 +521,31 @@ impl AddedTokens {
         input: &'a str,
         matcher: Option<&AddedTokenMatcher>,
     ) -> Vec<Segment<'a>> {
+        let mut segments = Vec::new();
+        self.for_each_segment_with(input, matcher, |segment| segments.push(segment));
+        segments
+    }
+
+    /// Emits [`Self::split_non_normalized`]'s segments in order without collecting them.
+    pub(crate) fn for_each_non_normalized_segment<'a>(
+        &self,
+        input: &'a str,
+        emit: impl FnMut(Segment<'a>),
+    ) {
+        self.for_each_segment_with(input, self.non_normalized.as_ref(), emit);
+    }
+
+    fn for_each_segment_with<'a>(
+        &self,
+        input: &'a str,
+        matcher: Option<&AddedTokenMatcher>,
+        mut emit: impl FnMut(Segment<'a>),
+    ) {
         let Some(matcher) = matcher else {
-            return if input.is_empty() {
-                Vec::new()
-            } else {
-                vec![Segment::Text(input)]
-            };
+            if !input.is_empty() {
+                emit(Segment::Text(input));
+            }
+            return;
         };
 
         match matcher.start_bytes.len() {
@@ -515,6 +553,7 @@ impl AddedTokens {
                 input,
                 matcher,
                 memchr::memchr_iter(matcher.start_bytes[0], input.as_bytes()),
+                emit,
             ),
             2 => self.split_prefilter(
                 input,
@@ -524,6 +563,7 @@ impl AddedTokens {
                     matcher.start_bytes[1],
                     input.as_bytes(),
                 ),
+                emit,
             ),
             3 => self.split_prefilter(
                 input,
@@ -534,8 +574,15 @@ impl AddedTokens {
                     matcher.start_bytes[2],
                     input.as_bytes(),
                 ),
+                emit,
             ),
-            _ => self.split_full_scan(input, matcher),
+            ..=MAX_PREFILTER_START_BYTES => self.split_prefilter(
+                input,
+                matcher,
+                matcher.start_positions(input.as_bytes()),
+                emit,
+            ),
+            _ => self.split_full_scan(input, matcher, emit),
         }
     }
 
@@ -544,8 +591,8 @@ impl AddedTokens {
         input: &'a str,
         matcher: &AddedTokenMatcher,
         candidates: impl Iterator<Item = usize>,
-    ) -> Vec<Segment<'a>> {
-        let mut segments = Vec::new();
+        mut emit: impl FnMut(Segment<'a>),
+    ) {
         let mut prev_match_end = 0;
         let mut prev_end = 0;
 
@@ -565,18 +612,16 @@ impl AddedTokens {
                 }
                 let (start, end) = self.strip_bounds(input, m.value(), pos, match_end, prev_end);
                 if start > prev_end {
-                    segments.push(Segment::Text(&input[prev_end..start]));
+                    emit(Segment::Text(&input[prev_end..start]));
                 }
-                segments.push(Segment::Token(m.value()));
+                emit(Segment::Token(m.value()));
                 prev_end = end;
             }
         }
 
         if prev_end < input.len() {
-            segments.push(Segment::Text(&input[prev_end..]));
+            emit(Segment::Text(&input[prev_end..]));
         }
-
-        segments
     }
 
     fn is_single_word_match(&self, input: &str, id: u32, start: usize, end: usize) -> bool {
@@ -615,8 +660,12 @@ impl AddedTokens {
         (start, end)
     }
 
-    fn split_full_scan<'a>(&self, input: &'a str, matcher: &AddedTokenMatcher) -> Vec<Segment<'a>> {
-        let mut segments = Vec::new();
+    fn split_full_scan<'a>(
+        &self,
+        input: &'a str,
+        matcher: &AddedTokenMatcher,
+        mut emit: impl FnMut(Segment<'a>),
+    ) {
         let mut prev_end = 0;
 
         for m in matcher.daac.leftmost_find_iter(input) {
@@ -625,17 +674,15 @@ impl AddedTokens {
             }
             let (start, end) = self.strip_bounds(input, m.value(), m.start(), m.end(), prev_end);
             if start > prev_end {
-                segments.push(Segment::Text(&input[prev_end..start]));
+                emit(Segment::Text(&input[prev_end..start]));
             }
-            segments.push(Segment::Token(m.value()));
+            emit(Segment::Token(m.value()));
             prev_end = end;
         }
 
         if prev_end < input.len() {
-            segments.push(Segment::Text(&input[prev_end..]));
+            emit(Segment::Text(&input[prev_end..]));
         }
-
-        segments
     }
 }
 
@@ -982,8 +1029,16 @@ mod tests {
         let prefiltered = AddedTokens::from_configs(&prefilter_configs)
             .unwrap()
             .unwrap();
-        let mut full_scan_configs = prefilter_configs;
-        full_scan_configs.push(make_config(5, "{unused}"));
+        let mut byte_set_configs = prefilter_configs;
+        byte_set_configs.push(make_config(5, "{unused}"));
+        let byte_set = AddedTokens::from_configs(&byte_set_configs)
+            .unwrap()
+            .unwrap();
+        let mut full_scan_configs = byte_set_configs;
+        for id in 6..=10 {
+            // Distinct unmatched start bytes push the set past the prefilter limit.
+            full_scan_configs.push(make_config(id, &format!("{}x", char::from(id as u8))));
+        }
         let full_scan = AddedTokens::from_configs(&full_scan_configs)
             .unwrap()
             .unwrap();
@@ -1000,6 +1055,10 @@ mod tests {
                 full_scan.split(input),
                 "{input:?}"
             );
+            assert_eq!(byte_set.split(input), full_scan.split(input), "{input:?}");
+            let mut streamed = Vec::new();
+            byte_set.for_each_non_normalized_segment(input, |segment| streamed.push(segment));
+            assert_eq!(streamed, full_scan.split(input), "{input:?}");
         }
     }
 
@@ -1013,9 +1072,16 @@ mod tests {
         let prefiltered = AddedTokens::from_configs(&prefilter_configs)
             .unwrap()
             .unwrap();
-        let mut full_scan_configs = prefilter_configs;
-        full_scan_configs.push(make_config(4, "[unused]"));
-        full_scan_configs.push(make_config(5, "{unused}"));
+        let mut byte_set_configs = prefilter_configs;
+        byte_set_configs.push(make_config(4, "[unused]"));
+        byte_set_configs.push(make_config(5, "{unused}"));
+        let byte_set = AddedTokens::from_configs(&byte_set_configs)
+            .unwrap()
+            .unwrap();
+        let mut full_scan_configs = byte_set_configs;
+        for id in 6..=10 {
+            full_scan_configs.push(make_config(id, &format!("{}x", char::from(id as u8))));
+        }
         let full_scan = AddedTokens::from_configs(&full_scan_configs)
             .unwrap()
             .unwrap();
@@ -1029,7 +1095,7 @@ mod tests {
             "<norm>",
             "atoka <norm>",
         ] {
-            for at in [&prefiltered, &full_scan] {
+            for at in [&prefiltered, &byte_set, &full_scan] {
                 let expect_non_norm = at
                     .split_non_normalized(input)
                     .iter()
