@@ -18,6 +18,13 @@ const OFFSET: u32 = BYTE - 1;
 /// Added IDs at most this far past the model vocabulary extend the table;
 /// sparser IDs are decoded on demand.
 const MAX_ADDED_TAIL: usize = 1 << 16;
+/// Pieces up to this long are copied as one fixed-width window: the arena is
+/// padded by this much and decoding keeps this much spare output capacity.
+const WINDOW: usize = 16;
+/// Output is sized from the exact table length of this many IDs; shorter rows are sized exactly.
+const SAMPLE_IDS: usize = 256;
+/// Caps the extrapolated reserve so a skewed sample cannot reserve a huge buffer up front.
+const MAX_EXTRAPOLATED: usize = 1 << 26;
 
 /// A decoder pipeline reduced to an independent per-token transform.
 enum Plan {
@@ -190,6 +197,7 @@ impl CompiledDecoder {
                 .filter(|&end| end <= OFFSET)?;
             ends.push(end | flags);
         }
+        bytes.resize(bytes.len() + WINDOW, 0);
         bytes.shrink_to_fit();
         Some(Self { plan, bytes, ends })
     }
@@ -218,14 +226,53 @@ impl CompiledDecoder {
         model: &Model,
     ) -> String {
         let skip_mask = ABSENT | if skip_special { SPECIAL } else { 0 };
-        // Size the output exactly from the table; filtered rows allocate nothing.
-        let capacity = ids
-            .iter()
-            .filter_map(|&id| self.span(id))
-            .filter(|&(_, end)| end & skip_mask == 0)
-            .map(|(start, end)| (end & OFFSET) as usize - start)
-            .sum();
-        let mut out = Vec::with_capacity(capacity);
+        if matches!(self.plan, Plan::ByteLevel | Plan::ByteFallback { .. }) {
+            match *ids {
+                [id] => {
+                    if let Some((start, end)) = self.span(id)
+                        && end & BYTE == 0
+                    {
+                        if end & skip_mask != 0 {
+                            return String::new();
+                        }
+                        let piece = self.piece(start, end);
+                        if piece.is_empty() {
+                            return String::new();
+                        }
+                        return std::str::from_utf8(piece)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|_| String::from_utf8_lossy(piece).into_owned());
+                    }
+                }
+                [id0, id1] => {
+                    if let (Some((s0, e0)), Some((s1, e1))) = (self.span(id0), self.span(id1))
+                        && (e0 | e1) & BYTE == 0
+                    {
+                        let p0 = if e0 & skip_mask == 0 {
+                            self.piece(s0, e0)
+                        } else {
+                            b""
+                        };
+                        let p1 = if e1 & skip_mask == 0 {
+                            self.piece(s1, e1)
+                        } else {
+                            b""
+                        };
+                        let total = p0.len() + p1.len();
+                        if total == 0 {
+                            return String::new();
+                        }
+                        let mut buf = Vec::with_capacity(total);
+                        buf.extend_from_slice(p0);
+                        buf.extend_from_slice(p1);
+                        return utf8_lossy(buf);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Allocated by the first surviving piece, so filtered rows allocate nothing.
+        let mut out = Vec::new();
         let lookup = |id| token_bytes(added, model, id, skip_special);
         match &self.plan {
             Plan::ByteLevel => self.decode_concat(ids, skip_mask, &lookup, &mut out),
@@ -236,15 +283,36 @@ impl CompiledDecoder {
                 // Only the first surviving token treats markers differently.
                 let first = ids.iter().position(|&id| lookup(id).is_some());
                 if let Some(index) = first {
+                    let rest = &ids[index + 1..];
                     let token = lookup(ids[index]).unwrap_or_default();
                     let replacement: &[u8] = if *strip_first { b"" } else { b" " };
-                    append_replaced(token, marker, replacement, &mut out);
-                    self.decode_concat(&ids[index + 1..], skip_mask, &lookup, &mut out);
+                    if rest.is_empty() {
+                        out.reserve_exact(token.len());
+                        append_replaced(token, marker, replacement, &mut out);
+                    } else if let &[next_id] = rest
+                        && let Some((s1, e1)) = self.span(next_id)
+                    {
+                        let p1 = if e1 & skip_mask == 0 {
+                            self.piece(s1, e1)
+                        } else {
+                            b""
+                        };
+                        out.reserve_exact(token.len() + p1.len());
+                        append_replaced(token, marker, replacement, &mut out);
+                        out.extend_from_slice(p1);
+                    } else {
+                        self.reserve_rest(&ids[index..], skip_mask, 0, &mut out);
+                        append_replaced(token, marker, replacement, &mut out);
+                        self.decode_concat(rest, skip_mask, &lookup, &mut out);
+                    }
                 }
             }
             Plan::ByteFallback { .. } => {
                 self.decode_byte_runs(ids, skip_mask, &lookup, &mut out);
             }
+        }
+        if out.is_empty() {
+            return String::new();
         }
         // Retained capacity stays bounded when decoded text is much shorter than sized.
         if out.capacity() > out.len().saturating_mul(2).saturating_add(64) {
@@ -253,24 +321,96 @@ impl CompiledDecoder {
         utf8_lossy(out)
     }
 
+    fn table_len(&self, ids: &[u32], skip_mask: u32) -> usize {
+        ids.iter()
+            .filter_map(|&id| self.span(id))
+            .filter(|&(_, end)| end & skip_mask == 0)
+            .map(|(start, end)| (end & OFFSET) as usize - start)
+            .sum()
+    }
+
+    /// Reserves for `rest`, the IDs from the current one on, by extrapolating its
+    /// sampled table length with 1/8 headroom; regrowth by at least a quarter stays amortized.
+    #[cold]
+    #[inline(never)]
+    fn reserve_rest(&self, rest: &[u32], skip_mask: u32, needed: usize, out: &mut Vec<u8>) {
+        let sample = &rest[..rest.len().min(SAMPLE_IDS)];
+        let sampled = self.table_len(sample, skip_mask);
+        let unsampled = rest.len() - sample.len();
+        let extrapolated =
+            (sampled.saturating_mul(unsampled) / sample.len().max(1)).saturating_mul(9) / 8;
+        let estimate = sampled.saturating_add(extrapolated.min(MAX_EXTRAPOLATED));
+        out.reserve_exact(
+            estimate
+                .max(needed)
+                .max(out.len() / 4)
+                .saturating_add(WINDOW),
+        );
+    }
+
+    /// Copies tabled pieces until an ID that is untabled, has a `stop_mask` flag,
+    /// or no longer fits with `WINDOW` spare bytes; returns how many IDs it consumed.
+    #[inline(always)]
+    fn copy_pieces(&self, ids: &[u32], skip_mask: u32, stop_mask: u32, out: &mut Vec<u8>) -> usize {
+        let (mut len, capacity, dst) = (out.len(), out.capacity(), out.as_mut_ptr());
+        let mut consumed = 0;
+        for &id in ids {
+            let Some((start, end)) = self.span(id) else {
+                break;
+            };
+            if end & skip_mask == 0 {
+                let piece_len = (end & OFFSET) as usize - start;
+                if end & stop_mask != 0 || capacity - len < piece_len + WINDOW {
+                    break;
+                }
+                // SAFETY: at most `piece_len + WINDOW <= capacity - len` bytes are written
+                // past `len`, and `len` grows only over the copied piece.
+                unsafe {
+                    let destination = dst.add(len);
+                    if piece_len <= WINDOW {
+                        // The padded arena always holds a full window; a typed copy keeps
+                        // it one fixed-width move rather than a `memcpy` call.
+                        let window: [u8; WINDOW] = self.bytes[start..][..WINDOW]
+                            .try_into()
+                            .unwrap_or_else(|_| unreachable!());
+                        destination.cast::<[u8; WINDOW]>().write_unaligned(window);
+                    } else {
+                        let piece = self.piece(start, end);
+                        destination.copy_from_nonoverlapping(piece.as_ptr(), piece.len());
+                    }
+                }
+                len += piece_len;
+            }
+            consumed += 1;
+        }
+        // SAFETY: `out[..len]` was initialized above or before the call.
+        unsafe { out.set_len(len) };
+        consumed
+    }
+
     fn decode_concat<'a>(
         &self,
-        ids: &[u32],
+        mut ids: &[u32],
         skip_mask: u32,
         lookup: &impl Fn(u32) -> Option<&'a [u8]>,
         out: &mut Vec<u8>,
     ) {
-        for &id in ids {
+        loop {
+            ids = &ids[self.copy_pieces(ids, skip_mask, 0, out)..];
+            let Some((&id, rest)) = ids.split_first() else {
+                break;
+            };
             match self.span(id) {
                 Some((start, end)) => {
-                    if end & skip_mask == 0 {
-                        out.extend_from_slice(self.piece(start, end));
-                    }
+                    let piece = self.piece(start, end);
+                    self.reserve_rest(ids, skip_mask, piece.len(), out);
+                    out.extend_from_slice(piece);
                 }
                 None => {
                     self.append_untabled(lookup(id), out);
                 }
             }
+            ids = rest;
         }
     }
 
@@ -282,7 +422,7 @@ impl CompiledDecoder {
 
     fn decode_byte_runs<'a>(
         &self,
-        ids: &[u32],
+        mut ids: &[u32],
         skip_mask: u32,
         lookup: &impl Fn(u32) -> Option<&'a [u8]>,
         out: &mut Vec<u8>,
@@ -290,7 +430,13 @@ impl CompiledDecoder {
         // A run of fallback bytes is written straight into `out` from `run_start`.
         let mut run_start = None;
         let mut scratch = Vec::new();
-        for &id in ids {
+        loop {
+            if run_start.is_none() {
+                ids = &ids[self.copy_pieces(ids, skip_mask, BYTE, out)..];
+            }
+            let Some((&id, rest)) = ids.split_first() else {
+                break;
+            };
             let (piece, flags) = match self.span(id) {
                 Some((start, end)) => (self.piece(start, end), end),
                 None => {
@@ -299,18 +445,21 @@ impl CompiledDecoder {
                     (scratch.as_slice(), flags)
                 }
             };
-            if flags & skip_mask != 0 {
-                continue;
+            if flags & skip_mask == 0 {
+                if out.capacity() - out.len() < piece.len() + WINDOW {
+                    self.reserve_rest(ids, skip_mask, piece.len(), out);
+                }
+                if flags & BYTE != 0 {
+                    run_start.get_or_insert(out.len());
+                    out.push(piece[0]);
+                } else {
+                    if let Some(start) = run_start.take() {
+                        finish_byte_run(out, start);
+                    }
+                    out.extend_from_slice(piece);
+                }
             }
-            if flags & BYTE != 0 {
-                run_start.get_or_insert(out.len());
-                out.push(piece[0]);
-                continue;
-            }
-            if let Some(start) = run_start.take() {
-                finish_byte_run(out, start);
-            }
-            out.extend_from_slice(piece);
+            ids = rest;
         }
         if let Some(start) = run_start {
             finish_byte_run(out, start);
@@ -582,6 +731,39 @@ mod tests {
     }
 
     #[test]
+    fn long_pieces_and_mis_sampled_rows_match_and_bound_capacity() {
+        let n = vocabulary().len() as u32;
+        let long = n + 4;
+        let extra = [added(long as usize, &"x▁yĠ~<0x61>é".repeat(4), false)];
+        let short: Vec<u32> = (0..n).cycle().take(600).collect();
+        let rows = [
+            // The sample underestimates, then overestimates the rest of the row.
+            [short.clone(), vec![long; 600]].concat(),
+            [vec![long; 300], vec![n; 2000], short].concat(),
+        ];
+        for model in ["BPE", "Unigram"] {
+            for decoder in decoders() {
+                let config = config(model, &decoder, &extra);
+                let tokenizer = Tokenizer::from_json(config.clone()).unwrap();
+                let reference =
+                    tokenizers::Tokenizer::from_bytes(serde_json::to_vec(&config).unwrap())
+                        .unwrap();
+                for ids in &rows {
+                    for skip in [false, true] {
+                        let actual = tokenizer.decode(ids, skip).unwrap();
+                        assert_eq!(
+                            actual,
+                            reference.decode(ids, skip).unwrap(),
+                            "{model} {decoder} skip={skip}"
+                        );
+                        assert!(actual.capacity() <= actual.len() * 2 + 64);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn unsupported_decoders_stay_generic_and_encode_never_compiles() {
         let regex = json!({"type": "Sequence", "decoders": [
             {"type": "Replace", "pattern": {"Regex": "a+"}, "content": "-"},
@@ -625,6 +807,7 @@ mod tests {
         let skipped = tokenizer.decode(&[n, n, u32::MAX], true).unwrap();
         assert_eq!(skipped, "");
         assert_eq!(skipped.capacity(), 0);
+        assert_eq!(tokenizer.decode(&[0, 0], false).unwrap().capacity(), 0);
     }
 
     #[test]
