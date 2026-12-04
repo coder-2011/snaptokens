@@ -25,6 +25,30 @@ fn t5_unigram_matches_hugging_face_pipeline() {
 }
 
 #[test]
+fn t5_unigram_contracted_input_does_not_reserve_for_raw_bytes() {
+    let path = tokenizer_json_path("google-t5/t5-small").unwrap();
+    let tokenizer = Tokenizer::load_file(&path).unwrap();
+    let reference = tokenizers::Tokenizer::from_file(&path).unwrap();
+    let inputs = [
+        String::new(),
+        " ".repeat(16_383),
+        format!("{}hello", " ".repeat(16_378)),
+    ];
+    for input in inputs {
+        let ids = tokenizer.encode(&input, false).unwrap();
+        assert_eq!(
+            ids,
+            reference.encode(input.as_str(), false).unwrap().get_ids()
+        );
+        assert!(
+            ids.capacity() <= 64,
+            "unexpected output capacity: {}",
+            ids.capacity()
+        );
+    }
+}
+
+#[test]
 fn t5_unigram_st_preserves_precompiled_pipeline_and_rows() {
     let source = tokenizer_json_path("google-t5/t5-small").unwrap();
     let directory = std::env::temp_dir().join(format!("snaptokens-t5-st-{}", std::process::id()));

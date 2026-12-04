@@ -46,7 +46,6 @@ impl Tokenizer {
             let segments = self.segment_input(input);
             let mut word = String::new();
             let mut scratch = ViterbiScratch::default();
-            out.reserve(crate::output_capacity(input.len()));
             self.for_each_normalized_segment(&segments, |segment| match segment {
                 Segment::Token(id) => {
                     out.push(id);
