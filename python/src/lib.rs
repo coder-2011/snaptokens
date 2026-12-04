@@ -1,8 +1,10 @@
-use std::{path::Path, sync::RwLock};
+use std::{ffi::c_ulong, path::Path, sync::RwLock};
 
-use pyo3::exceptions::{PyNotImplementedError, PyValueError};
+use pyo3::exceptions::{PyNotImplementedError, PyTypeError, PyValueError};
+use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList};
+use pyo3::pybacked::PyBackedStr;
+use pyo3::types::{PyBytes, PyDict, PyIterator, PyList, PyString};
 use serde::Serialize;
 use snaptokens::PostProcessed;
 use snaptokens::TruncationDirection as Direction;
@@ -13,6 +15,11 @@ use snaptokens::json_structs::{
 
 /// Shortest single-row decode whose work justifies releasing the GIL.
 const GIL_RELEASE_MIN_DECODE_IDS: usize = 64;
+/// Fewest IDs in a decoded batch that justify releasing the GIL: the size at
+/// which the core tokenizer starts decoding rows in parallel.
+const GIL_RELEASE_MIN_DECODE_BATCH_IDS: usize = 2048;
+/// Most IDs reserved ahead for a decoded batch on the strength of its first row.
+const MAX_ID_PREALLOCATION: usize = 1 << 20;
 
 #[derive(Clone)]
 enum Metadata<T> {
@@ -523,6 +530,78 @@ fn validate_truncation(truncation: &TruncationParams) -> PyResult<()> {
     Ok(())
 }
 
+// Reports a hand-extracted argument's `TypeError` the way PyO3 reports its own.
+fn argument_error(py: Python<'_>, name: &str, error: PyErr) -> PyErr {
+    if !error.get_type(py).is(py.get_type::<PyTypeError>()) {
+        return error;
+    }
+    let renamed = PyTypeError::new_err(format!("argument '{name}': {}", error.value(py)));
+    renamed.set_cause(py, error.cause(py));
+    renamed
+}
+
+// Fills `out` with the first `out.len()` IDs of `list`, skipping the iterator protocol.
+fn fill_ids(list: &Bound<'_, PyList>, out: &mut [u32]) -> PyResult<()> {
+    for (index, id) in out.iter_mut().enumerate() {
+        // SAFETY: the GIL is held and nothing runs between borrowing the item and
+        // reading it, so the list still owns it. Raising can run finalizers, so a
+        // failed read never touches the borrowed item again.
+        let value = unsafe {
+            let item = ffi::PyList_GetItem(list.as_ptr(), index as ffi::Py_ssize_t);
+            if item.is_null() {
+                return Err(PyErr::fetch(list.py()));
+            }
+            ffi::PyLong_AsUnsignedLong(item)
+        };
+        *id = if value < c_ulong::from(u32::MAX) {
+            value as u32
+        } else {
+            // Not an in-range `int`: PyO3 converts `__index__` objects and reports errors.
+            unsafe { ffi::PyErr_Clear() };
+            list.get_item(index)?.extract()?
+        };
+    }
+    Ok(())
+}
+
+// Iterates any iterable except `str`, which `Vec` extraction refuses too.
+fn iter_non_str<'py>(values: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyIterator>> {
+    if values.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err("Can't extract `str` to `Vec`"));
+    }
+    values.try_iter()
+}
+
+fn extend_ids(ids: &Bound<'_, PyAny>, out: &mut Vec<u32>) -> PyResult<()> {
+    if let Ok(list) = ids.downcast_exact::<PyList>() {
+        let start = out.len();
+        out.resize(start + list.len(), 0);
+        return fill_ids(list, &mut out[start..]);
+    }
+    for id in iter_non_str(ids)? {
+        out.push(id?.extract()?);
+    }
+    Ok(())
+}
+
+// Flattens rows of IDs into one buffer and each row's end offset, so a batch
+// costs two allocations instead of one per row.
+fn flatten_rows(rows: &Bound<'_, PyAny>) -> PyResult<(Vec<u32>, Vec<usize>)> {
+    let row_count = rows.len().unwrap_or(0);
+    let mut ids = Vec::new();
+    let mut ends = Vec::with_capacity(row_count);
+    for row in iter_non_str(rows)? {
+        extend_ids(&row?, &mut ids)?;
+        if ends.is_empty() {
+            // Rows are usually alike, so the first one sizes the buffer for the rest.
+            let rest = ids.len().saturating_mul(row_count.saturating_sub(1));
+            ids.reserve(rest.min(MAX_ID_PREALLOCATION));
+        }
+        ends.push(ids.len());
+    }
+    Ok((ids, ends))
+}
+
 /// Post-processed token IDs, carrying metadata only when it is not all zeros.
 enum Processed {
     /// IDs whose type IDs and special-token mask are all zeros.
@@ -674,30 +753,40 @@ impl TokenizerState {
         }
     }
 
-    fn encode_batch(
+    fn encode_batch<S: AsRef<str> + Sync>(
         &self,
-        inputs: &[String],
+        inputs: &[S],
         add_special_tokens: bool,
     ) -> Result<Vec<(Processed, bool)>, String> {
         if inputs.is_empty() {
             return Ok(Vec::new());
         }
-        if self.zero_meta(add_special_tokens) {
-            return self
-                .encode_batch_ids(inputs, add_special_tokens)
-                .map(|rows| {
-                    rows.into_iter()
-                        .map(|(ids, truncated)| (Processed::Zero(ids), truncated))
-                        .collect()
-                });
-        }
+        let zero_meta = self.zero_meta(add_special_tokens);
         if let Some((max_tokens, direction)) = self.content_limit(add_special_tokens)? {
             return self
                 .inner
                 .encode_batch_with_limit(inputs, max_tokens, direction)
                 .map(|rows| {
                     rows.into_iter()
-                        .map(|(ids, truncated)| (self.typed(ids, add_special_tokens), truncated))
+                        .map(|(ids, truncated)| {
+                            let processed = if zero_meta {
+                                Processed::Zero(self.inner.post_process(ids, add_special_tokens))
+                            } else {
+                                self.typed(ids, add_special_tokens)
+                            };
+                            (processed, truncated)
+                        })
+                        .collect()
+                })
+                .map_err(|e| e.to_string());
+        }
+        if zero_meta {
+            return self
+                .inner
+                .encode_batch(inputs, add_special_tokens)
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|ids| (Processed::Zero(ids), false))
                         .collect()
                 })
                 .map_err(|e| e.to_string());
@@ -713,9 +802,9 @@ impl TokenizerState {
     }
 
     /// Encodes a batch into plain ID rows, without building per-token metadata.
-    fn encode_batch_ids(
+    fn encode_batch_ids<S: AsRef<str> + Sync>(
         &self,
-        inputs: &[String],
+        inputs: &[S],
         add_special_tokens: bool,
     ) -> Result<Vec<(Vec<u32>, bool)>, String> {
         if let Some((max_tokens, direction)) = self.content_limit(add_special_tokens)? {
@@ -757,7 +846,7 @@ impl TokenizerState {
 }
 
 /// A thread-safe tokenizer backed by local `tokenizer.json` or `.st` data.
-#[pyclass(name = "Tokenizer", module = "snaptokens._native")]
+#[pyclass(name = "Tokenizer", module = "snaptokens._native", frozen)]
 struct PyTokenizer {
     state: RwLock<TokenizerState>,
 }
@@ -1046,7 +1135,7 @@ impl PyTokenizer {
     #[pyo3(signature = (inputs, add_special_tokens = true))]
     fn encode_batch(
         &self,
-        inputs: Vec<String>,
+        inputs: Vec<PyBackedStr>,
         add_special_tokens: bool,
         py: Python<'_>,
     ) -> PyResult<Vec<Py<PyEncoding>>> {
@@ -1136,7 +1225,7 @@ impl PyTokenizer {
     #[pyo3(signature = (inputs, add_special_tokens = true))]
     fn encode_batch_flat<'py>(
         &self,
-        inputs: Vec<String>,
+        inputs: Vec<PyBackedStr>,
         add_special_tokens: bool,
         py: Python<'py>,
     ) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
@@ -1275,43 +1364,95 @@ impl PyTokenizer {
     }
 
     /// Decodes token IDs into text.
+    ///
+    /// `ids` is a list of integers, or any other iterable of them except `str`.
     #[pyo3(signature = (ids, skip_special_tokens = false))]
-    fn decode(&self, ids: Vec<u32>, skip_special_tokens: bool, py: Python<'_>) -> PyResult<String> {
+    fn decode(
+        &self,
+        ids: &Bound<'_, PyAny>,
+        skip_special_tokens: bool,
+        py: Python<'_>,
+    ) -> PyResult<String> {
+        // Lists short enough to decode under the GIL fit a stack buffer.
+        let mut stack = [0u32; GIL_RELEASE_MIN_DECODE_IDS];
+        let mut heap = Vec::new();
+        let filled = match ids
+            .downcast_exact::<PyList>()
+            .map(|list| (list, list.len()))
+        {
+            Ok((list, len)) if len < stack.len() => {
+                fill_ids(list, &mut stack[..len]).map(|()| &stack[..len])
+            }
+            _ => extend_ids(ids, &mut heap).map(|()| heap.as_slice()),
+        };
+        let ids = filled.map_err(|error| argument_error(py, "ids", error))?;
         // Releasing the GIL costs more than it saves on trivial rows, so only
         // long rows hand the interpreter to other threads.
         if ids.len() < GIL_RELEASE_MIN_DECODE_IDS {
             return self
                 .read()
                 .inner
-                .decode(&ids, skip_special_tokens)
+                .decode(ids, skip_special_tokens)
                 .map_err(|error| PyValueError::new_err(error.to_string()));
         }
         py.allow_threads(|| {
             self.read()
                 .inner
-                .decode(&ids, skip_special_tokens)
+                .decode(ids, skip_special_tokens)
                 .map_err(|error| error.to_string())
         })
         .map_err(PyValueError::new_err)
     }
 
     /// Decodes every token-ID row in order, in parallel across large batches.
+    ///
+    /// `sentences` is any iterable of rows; each row is a list of integers, or
+    /// any other iterable of them except `str`.
     #[pyo3(signature = (sentences, skip_special_tokens = false))]
-    fn decode_batch(
+    fn decode_batch<'py>(
         &self,
-        sentences: Vec<Vec<u32>>,
+        sentences: &Bound<'py, PyAny>,
         skip_special_tokens: bool,
-        py: Python<'_>,
-    ) -> PyResult<Vec<String>> {
-        py.allow_threads(|| {
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let (ids, ends) =
+            flatten_rows(sentences).map_err(|error| argument_error(py, "sentences", error))?;
+        if ids.len() < GIL_RELEASE_MIN_DECODE_BATCH_IDS {
+            // Too little work to release the GIL: each row becomes a Python
+            // string as soon as it is decoded.
+            let mut texts = Vec::with_capacity(ends.len());
             let state = self.read();
-            let rows: Vec<&[u32]> = sentences.iter().map(Vec::as_slice).collect();
-            state
-                .inner
-                .decode_batch(&rows, skip_special_tokens)
-                .map_err(|error| error.to_string())
-        })
-        .map_err(PyValueError::new_err)
+            let mut start = 0;
+            for &end in &ends {
+                let text = state
+                    .inner
+                    .decode(&ids[start..end], skip_special_tokens)
+                    .map_err(|error| PyValueError::new_err(error.to_string()))?;
+                texts.push(PyString::new(py, &text));
+                start = end;
+            }
+            // Allocating the list can run finalizers, which may want the state lock.
+            drop(state);
+            return PyList::new(py, texts);
+        }
+        let texts = py
+            .allow_threads(|| {
+                let mut start = 0;
+                let rows: Vec<&[u32]> = ends
+                    .iter()
+                    .map(|&end| {
+                        let row = &ids[start..end];
+                        start = end;
+                        row
+                    })
+                    .collect();
+                self.read()
+                    .inner
+                    .decode_batch(&rows, skip_special_tokens)
+                    .map_err(|error| error.to_string())
+            })
+            .map_err(PyValueError::new_err)?;
+        PyList::new(py, texts)
     }
 
     /// Returns the ID for exact token text, if present.
@@ -1388,17 +1529,19 @@ impl PyDecodeStream {
         id: &Bound<'_, PyAny>,
         py: Python<'_>,
     ) -> PyResult<Option<String>> {
-        let new_ids: Vec<u32> = if let Ok(single) = id.extract::<u32>() {
-            vec![single]
-        } else {
-            id.extract::<Vec<u32>>()?
-        };
-
+        if let Ok(single) = id.extract::<u32>() {
+            let py_tok = self.resolve(tokenizer, py)?;
+            let state = py_tok.get().read();
+            return self
+                .inner
+                .step_one(&state.inner, single)
+                .map_err(PyValueError::new_err);
+        }
+        let new_ids: Vec<u32> = id.extract()?;
         let py_tok = self.resolve(tokenizer, py)?;
-        let tok = py_tok.borrow(py);
-        let state = tok.read();
+        let state = py_tok.get().read();
         self.inner
-            .step(&state.inner, new_ids)
+            .step_slice(&state.inner, &new_ids)
             .map_err(PyValueError::new_err)
     }
 }
