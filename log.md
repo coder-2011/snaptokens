@@ -4840,3 +4840,26 @@ committing and pushing all changes and landing them on the default branch.
 GitHub identifies that branch as main. This authorizes publishing the requested
 implementation and its evidence; it does not change the measured verdict,
 general champion, portability status, or package-release authorization.
+
+### W3-09: Keep Python's UTF-8 owner through encoding — 2026-12-04
+
+- Parent SHA: `86dcfea1` (`w3/09` starts at the frozen Wave 2 base).
+- Hypothesis: Use PyO3 `PyBackedStr` for scalar and pair encoding and JSON text
+  loading, as for existing batch encoding; retain the portable `abi3-py39`.
+- Measured hot cost: Under PyO3 0.25's limited API, `to_cow()` creates Python
+  UTF-8 bytes and copies them again to an owned Rust string. Inspection of
+  PyO3's `PyBackedStr` extraction shows it retains those bytes without the copy.
+- Invariant: Both extract the same UTF-8 with PyO3's `encode_utf8`; the immutable
+  Python bytes remain alive across `allow_threads`. No change to tokenization or
+  metadata, public Python signature, supported platform, or batch routing.
+- Representation: Keep the original Python byte owner instead of Rust `String`.
+- Expected winning strata: Long scalar text, pair batches, JSON text loading.
+- Expected adverse strata: Tiny strings and pair rows where Python refcount work
+  may outweigh copy removal; retained Python allocator storage during the call.
+- Smallest files: `python/src/lib.rs`, focused coverage in `python/tests/` if
+  existing tests do not cover UTF-8 and batch/individual parity.
+- Mechanism evidence: Compare build imports and allocated bytes on matched
+  scalar, pair and load inputs; do not read timing under contention.
+- Acceptance: Stable ABI imports unchanged; exact token IDs; existing Python
+  tests plus focused Unicode parity; no material resource regression.
+- Rejection: ABI drift, any exactness failure, or a broad resource regression.

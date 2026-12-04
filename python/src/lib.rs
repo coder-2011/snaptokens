@@ -912,10 +912,10 @@ impl PyTokenizer {
 
     #[staticmethod]
     /// Builds a tokenizer from serialized Hugging Face tokenizer JSON.
-    fn from_json_str(json: &str, py: Python<'_>) -> PyResult<Self> {
+    fn from_json_str(json: PyBackedStr, py: Python<'_>) -> PyResult<Self> {
         py.allow_threads(|| {
             let config =
-                serde_json::from_str(json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+                serde_json::from_str(&json).map_err(|e| PyValueError::new_err(e.to_string()))?;
             Self::constructPythonTokenizer(config)
         })
     }
@@ -1089,9 +1089,9 @@ impl PyTokenizer {
     #[pyo3(signature = (input, add_special_tokens = true, *, pair = None))]
     fn encode(
         &self,
-        input: &str,
+        input: PyBackedStr,
         add_special_tokens: bool,
-        pair: Option<&str>,
+        pair: Option<PyBackedStr>,
         py: Python<'_>,
     ) -> PyResult<Py<PyEncoding>> {
         if pair.is_some() && self.read().truncation.is_some() {
@@ -1103,8 +1103,8 @@ impl PyTokenizer {
         let encoding = py
             .allow_threads(|| {
                 let state = self.read();
-                if let Some(pair) = pair {
-                    let processed = state.encode_pair(input, pair, add_special_tokens)?;
+                if let Some(pair) = pair.as_deref() {
+                    let processed = state.encode_pair(&input, pair, add_special_tokens)?;
                     let target = state.pad_target(processed.ids.len());
                     return Ok(build_encoding(
                         Processed::Typed(processed),
@@ -1114,7 +1114,7 @@ impl PyTokenizer {
                         false,
                     ));
                 }
-                let (processed, truncated) = state.encode(input, add_special_tokens)?;
+                let (processed, truncated) = state.encode(&input, add_special_tokens)?;
                 let target = state.pad_target(processed.len());
                 Ok::<_, String>(build_encoding(
                     processed,
@@ -1175,7 +1175,7 @@ impl PyTokenizer {
     #[pyo3(signature = (inputs, add_special_tokens = true))]
     fn encode_pair_batch(
         &self,
-        inputs: Vec<(String, String)>,
+        inputs: Vec<(PyBackedStr, PyBackedStr)>,
         add_special_tokens: bool,
         py: Python<'_>,
     ) -> PyResult<Vec<Py<PyEncoding>>> {
