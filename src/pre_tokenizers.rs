@@ -187,6 +187,10 @@ impl<'a> FusedSplits<'a> {
         {
             return Ok(());
         }
+        if self.is_deepseek() {
+            scanner::for_each_deepseek_piece_into(input, sink);
+            return Ok(());
+        }
         self.for_each_piece(input, |input, start, end| {
             // SAFETY: every Split emitter returns exact ranges of `input`.
             unsafe { sink.push_piece(input, start, end) }

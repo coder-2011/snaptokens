@@ -1020,6 +1020,8 @@ fn scan_ascii_letters(bytes: &[u8], mut pos: usize) -> usize {
     pos
 }
 
+pub(super) use mask_scanner::for_each_deepseek_piece_into;
+
 pub(crate) fn for_each_deepseek_piece(input: &str, mut emit: impl FnMut(usize, usize)) {
     let mut start = 0;
     while start < input.len() {
