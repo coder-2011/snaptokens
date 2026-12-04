@@ -39,7 +39,7 @@ pub mod pre_tokenizers;
 mod st;
 mod unchecked_vec;
 
-use std::{borrow::Cow, path::Path};
+use std::{borrow::Cow, path::Path, sync::OnceLock};
 
 use rayon::prelude::*;
 use serde_json::Value;
@@ -51,6 +51,8 @@ const PARALLEL_CACHE_BATCH_BYTES: usize = 64 * 1024;
 const COMPACT_RAGGED_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const RAGGED_CHUNKS_PER_WORKER: usize = 8;
 const SHORT_OUTPUT_BYTES: usize = 16 * 1024;
+// Smaller batches stay serial: pool dispatch would dominate their work.
+const PARALLEL_DECODE_MIN_IDS: usize = 2048;
 
 fn output_capacity(input_bytes: usize) -> usize {
     if input_bytes <= SHORT_OUTPUT_BYTES {
@@ -74,8 +76,8 @@ pub use self::{
 };
 
 use self::{
-    added_tokens::Segment,
-    decoders::Decoder,
+    added_tokens::{AddedLookup, Segment},
+    decoders::{CompiledDecoder, Decoder},
     pre_tokenized::{PreTokenizedString, Split as PtSplit},
 };
 
@@ -128,6 +130,8 @@ pub struct Tokenizer {
     post_processor: Option<PostProcessor>,
     decoder: Option<Decoder>,
     needs_vocab_splitting: bool,
+    // Built on the first decode, so loading and encode-only use pay nothing.
+    compiled_decoder: OnceLock<Option<CompiledDecoder>>,
 }
 
 /// Selects the loading policy for [`TokenizerJson::load_file_with`].
@@ -171,6 +175,7 @@ impl Tokenizer {
             post_processor,
             decoder,
             needs_vocab_splitting,
+            compiled_decoder: OnceLock::new(),
         })
     }
 
@@ -446,18 +451,67 @@ impl Tokenizer {
     /// If `skip_special_tokens` is true, added tokens marked as special are
     /// omitted. Unknown IDs are ignored to match Hugging Face behavior.
     pub fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> Result<String, Error> {
+        if let Some(compiled) = self
+            .compiled_decoder
+            .get_or_init(|| self.compile_decoder())
+            .as_ref()
+        {
+            return Ok(compiled.decode(
+                ids,
+                skip_special_tokens,
+                self.added_tokens.as_ref(),
+                &self.model,
+            ));
+        }
+        self.decode_generic(ids, skip_special_tokens)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn compile_decoder(&self) -> Option<CompiledDecoder> {
+        CompiledDecoder::compile(
+            self.decoder.as_ref()?,
+            self.added_tokens.as_ref(),
+            &self.model,
+        )
+    }
+
+    /// Decodes through the step-by-step pipeline for decoders without a compiled table.
+    #[cold]
+    #[inline(never)]
+    fn decode_generic(&self, ids: &[u32], skip_special_tokens: bool) -> Result<String, Error> {
         let tokens = ids
             .iter()
-            .copied()
-            .filter(|&id| !skip_special_tokens || !self.is_special_token(id))
-            .filter_map(|id| self.id_to_token(id));
-        match &self.decoder {
-            Some(decoder) => {
-                let mut owned = Vec::with_capacity(ids.len());
-                owned.extend(tokens.map(str::to_owned));
-                decoder.decode(owned).map_err(Error::Decoder)
+            .filter_map(|&id| self.decode_token(id, skip_special_tokens));
+        let Some(decoder) = &self.decoder else {
+            return Ok(tokens.collect());
+        };
+        let mut owned = Vec::with_capacity(ids.len());
+        if let Decoder::Sequence(steps) = decoder
+            && let Some((Decoder::Replace(replace), remaining)) = steps.split_first()
+        {
+            // Borrowed tokens go straight into the first replacement.
+            owned.extend(tokens.map(|token| replace.decode_token(token).into_owned()));
+            for step in remaining {
+                owned = step.decode_chain(owned).map_err(Error::Decoder)?;
             }
-            None => Ok(tokens.collect()),
+            return Ok(decoders::join_tokens(owned));
+        }
+        owned.extend(tokens.map(str::to_owned));
+        decoder.decode(owned).map_err(Error::Decoder)
+    }
+
+    /// Returns the text decoding uses for an ID, or `None` when it is skipped or unknown.
+    fn decode_token(&self, id: u32, skip_special_tokens: bool) -> Option<&str> {
+        match self
+            .added_tokens
+            .as_ref()
+            .map_or(AddedLookup::Absent, |added| {
+                added.decode_lookup(id, skip_special_tokens)
+            }) {
+            AddedLookup::Skip => None,
+            AddedLookup::Token(token) => Some(token),
+            AddedLookup::Absent => self.model.id_to_token(id),
         }
     }
 
@@ -479,10 +533,19 @@ impl Tokenizer {
         sentences: &[&[u32]],
         skip_special_tokens: bool,
     ) -> Result<Vec<String>, Error> {
-        sentences
-            .iter()
-            .map(|ids| self.decode(ids, skip_special_tokens))
-            .collect()
+        let total_ids: usize = sentences.iter().map(|ids| ids.len()).sum();
+        if sentences.len() <= 1 || total_ids < PARALLEL_DECODE_MIN_IDS {
+            return sentences
+                .iter()
+                .map(|ids| self.decode(ids, skip_special_tokens))
+                .collect();
+        }
+        pre_tokenized::bpe_pool().install(|| {
+            sentences
+                .par_iter()
+                .map(|ids| self.decode(ids, skip_special_tokens))
+                .collect()
+        })
     }
 
     /// Returns the token text for an ID, including added tokens.
