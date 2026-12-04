@@ -19,6 +19,7 @@ use serde_json::Value;
 use super::Result;
 use crate::pre_tokenizers::{BYTE_TO_CHAR, FusedPieceSink};
 use crate::unchecked_vec::UncheckedVec;
+use huge_page_buf::{HugePageBuf, Zeroable};
 
 type TokenId = u32;
 type ParsedMergeMap = HashMap<(u32, u32), (u32, u32)>;
@@ -66,21 +67,6 @@ const fn build_byte_to_utf8_len() -> [u8; 256] {
         i += 1;
     }
     table
-}
-
-#[inline(always)]
-fn advise_huge_pages<T>(_slice: &[T]) {
-    #[cfg(all(target_os = "linux", feature = "huge-pages"))]
-    {
-        let ptr = _slice.as_ptr();
-        let len = std::mem::size_of_val(_slice);
-        const PAGE_SIZE: usize = 4096;
-        let aligned_ptr = (ptr as usize & !(PAGE_SIZE - 1)) as *mut libc::c_void;
-        let aligned_len = (len + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
-        unsafe {
-            libc::madvise(aligned_ptr, aligned_len, libc::MADV_HUGEPAGE);
-        }
-    }
 }
 
 /// Bigram bridgeability table for vocab-aware safe splitting.
@@ -583,6 +569,9 @@ struct DirectCacheSlot {
 
 const _: () = assert!(std::mem::size_of::<DirectCacheSlot>() == 32);
 
+// SAFETY: plain integers; the zero key is EMPTY_SHORT_KEY, which no lookup matches.
+unsafe impl Zeroable for DirectCacheSlot {}
+
 #[inline(always)]
 fn append_direct_value(out: &mut Vec<u32>, packed_head_value: u64, tail_value: u64) {
     let len = (packed_head_value as u8) as usize;
@@ -620,16 +609,22 @@ struct ProbedCacheSlot {
 
 const _: () = assert!(std::mem::size_of::<ProbedCacheSlot>() == 24);
 
+// SAFETY: plain integers; the zero key marks a vacant slot.
+unsafe impl Zeroable for ProbedCacheSlot {}
+
 const PROBED_CACHE_MAX_LOAD: usize = PROBED_CACHE_SIZE * 3 / 4;
 const PROBED_CACHE_MAX_POOL: usize = 64 * 1024 * 1024;
+
+// No model has this ID (see next_bpe_id), so a cache carrying it has never been bound.
+const UNBOUND_BPE_ID: usize = 0;
 
 struct FlatCache {
     bpe_id: usize,
     // Level 1: direct-mapped, no probing; answers nearly every lookup in one slot read.
-    direct_cache: UncheckedVec<DirectCacheSlot>,
+    direct_cache: HugePageBuf<DirectCacheSlot>,
     direct_mask: usize,
     // Level 2: linear probing; cleared wholesale at 3/4 load rather than tracking recency.
-    probed_cache: UncheckedVec<ProbedCacheSlot>,
+    probed_cache: HugePageBuf<ProbedCacheSlot>,
     // Spill space for probed results longer than two IDs, referenced as (offset, len).
     pool: UncheckedVec<u32>,
     // Level 3 (slowest local tier): ordinary hash map for pieces over 15 bytes.
@@ -648,21 +643,12 @@ impl FlatCache {
 
     fn with_direct_size(direct_size: usize) -> Self {
         debug_assert!(direct_size.is_power_of_two());
-        let direct_cache = vec![DirectCacheSlot::default(); direct_size];
-        let probed_cache = vec![
-            ProbedCacheSlot {
-                key: [0; 2],
-                value: 0,
-            };
-            PROBED_CACHE_SIZE
-        ];
-        advise_huge_pages(&direct_cache);
-        advise_huge_pages(&probed_cache);
+        // Zeroed tables are empty tables, and stay untouched until a lookup or insert reaches them.
         Self {
-            bpe_id: 0,
-            direct_cache: direct_cache.into(),
+            bpe_id: UNBOUND_BPE_ID,
+            direct_cache: HugePageBuf::zeroed(direct_size),
             direct_mask: direct_size - 1,
-            probed_cache: probed_cache.into(),
+            probed_cache: HugePageBuf::zeroed(PROBED_CACHE_SIZE),
             pool: Vec::with_capacity(256 * 1024).into(),
             long_map: FxHashMap::default(),
             count: 0,
@@ -672,6 +658,16 @@ impl FlatCache {
     #[inline(always)]
     fn direct_index(&self, key: u128) -> usize {
         direct_cache_index(key, self.direct_mask)
+    }
+
+    // Hands the cache to another model. Only models insert, and only after binding, so a
+    // never-bound cache is still its empty zeroed allocation and skips the clearing pass.
+    fn bind(&mut self, bpe_id: usize) {
+        if std::mem::replace(&mut self.bpe_id, bpe_id) == UNBOUND_BPE_ID {
+            debug_assert!(self.count == 0 && self.pool.is_empty() && self.long_map.is_empty());
+            return;
+        }
+        self.clear();
     }
 
     fn clear(&mut self) {
@@ -2318,8 +2314,7 @@ impl Bpe {
             TL_BPE_CACHE.with(|c| {
                 let mut c = c.borrow_mut();
                 if c.bpe_id != bpe_id {
-                    c.bpe_id = bpe_id;
-                    c.clear();
+                    c.bind(bpe_id);
                 }
                 c.insert(input, &out[start..]);
             });
@@ -2332,8 +2327,7 @@ impl Bpe {
         TL_BPE_CACHE.with(|c| {
             let mut c = c.borrow_mut();
             if c.bpe_id != bpe_id {
-                c.bpe_id = bpe_id;
-                c.clear();
+                c.bind(bpe_id);
             }
             c.insert(input, ids);
         });
@@ -2883,7 +2877,10 @@ impl Bpe {
         use_parallel_cache: bool,
         scan: impl FnOnce(&mut EncodeStream<'_>) -> std::result::Result<(), crate::Error>,
     ) -> std::result::Result<(), crate::Error> {
-        out.reserve(input.len().saturating_add(3));
+        // A sizing hint only: every flush reserves the four lanes per piece it writes. Short
+        // inputs get that flush slack up front, so their one flush does not regrow the buffer.
+        let flush_lanes = input.len().min(4 * FUSED_PIECE_CAPACITY);
+        out.reserve(crate::output_capacity(input.len()).max(flush_lanes));
 
         if use_parallel_cache {
             return TL_FUSED_PARALLEL_CACHE
@@ -3011,8 +3008,7 @@ impl Bpe {
     }
 
     fn prepare_fused_cache(&self, cache: &mut FlatCache) {
-        cache.bpe_id = self.id;
-        cache.clear();
+        cache.bind(self.id);
         for &(key, id) in self.fused_cache_seeds.iter().rev() {
             cache.insert_direct(key, &[id]);
         }
@@ -3092,7 +3088,9 @@ impl Bpe {
 impl Clone for Bpe {
     fn clone(&self) -> Self {
         Self {
-            id: next_bpe_id(),
+            // Cache entries depend only on the immutable tables copied below, so the clone
+            // shares the ID and reuses thread-local caches its original already filled.
+            id: self.id,
             matcher: self.matcher.clone(),
             unmerge_map: self.unmerge_map.clone(),
             token_lens: self.token_lens.clone(),
@@ -3143,6 +3141,7 @@ impl PartialEq for Bpe {
 }
 
 mod encode;
+mod huge_page_buf;
 mod snapshot;
 
 pub(crate) use snapshot::NativeBpeTables;
@@ -3369,6 +3368,158 @@ mod tests {
         out.clear();
         assert!(!cache.get(short, &mut out));
         assert!(!cache.get(long_piece, &mut out));
+    }
+
+    #[test]
+    fn fresh_cache_is_empty_and_only_a_rebind_clears() {
+        let mut cache = FlatCache::new();
+        let mut out = Vec::new();
+        for key in [
+            "a",
+            "four-token-hit",
+            "a fused cache key longer than fifteen bytes",
+        ] {
+            assert!(!cache.get(key, &mut out));
+        }
+        assert!(cache.direct_cache.iter().all(|slot| slot.key == [0; 2]));
+        assert!(cache.probed_cache.iter().all(|slot| slot.key == [0; 2]));
+
+        cache.bind(7);
+        cache.insert("kept", &[1, 2]);
+        assert!(cache.get("kept", &mut out));
+        cache.bind(8);
+        assert_eq!(cache.bpe_id, 8);
+        assert!(!cache.get("kept", &mut out));
+        assert_eq!(out, [1, 2]);
+    }
+
+    #[test]
+    fn clone_keeps_thread_local_caches_warm() {
+        let bpe = test_bpe();
+        let clone = bpe.clone();
+        assert_eq!(clone.id, bpe.id);
+        let marker = "cache marker";
+        let marked = |cache: &'static std::thread::LocalKey<RefCell<FlatCache>>| {
+            cache.with(|cache| cache.borrow_mut().get(marker, &mut Vec::new()))
+        };
+
+        // A marker no model would insert survives only if the clone does not rebind the cache.
+        assert_eq!(ids(&bpe, "abab").unwrap(), [4, 4]);
+        TL_BPE_CACHE.with(|cache| cache.borrow_mut().insert(marker, &[9]));
+        assert_eq!(ids(&clone, "abab").unwrap(), [4, 4]);
+        assert_eq!(ids(&clone, "cdcd").unwrap(), [5, 5]);
+        assert!(marked(&TL_BPE_CACHE));
+
+        let mut out = Vec::new();
+        bpe.append_raw_bpe_ids("abab", &mut out).unwrap();
+        TL_FUSED_CACHE.with(|cache| cache.borrow_mut().insert(marker, &[9]));
+        clone.append_raw_bpe_ids("cdcd", &mut out).unwrap();
+        clone
+            .append_scanned_bpe_ids("abab", &mut out, false, |stream| {
+                unsafe { stream.push("abab", 0, 4) };
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(out, [4, 4, 5, 5, 4, 4]);
+        assert!(marked(&TL_FUSED_CACHE));
+
+        // A separately built model, even with equal tables, still takes the caches over.
+        let other = test_bpe();
+        assert_ne!(other.id, bpe.id);
+        assert_eq!(ids(&other, "abab").unwrap(), [4, 4]);
+        other.append_raw_bpe_ids("abab", &mut out).unwrap();
+        assert!(!marked(&TL_BPE_CACHE) && !marked(&TL_FUSED_CACHE));
+    }
+
+    // Every byte is its own token and nothing merges: one ID per input byte, three times
+    // the output a large input is sized for.
+    fn byte_token_tokenizer(split: bool) -> Tokenizer {
+        let vocab: serde_json::Map<String, Value> = (0..=255u8)
+            .map(|byte| (BYTE_TO_CHAR[byte as usize].to_string(), json!(byte)))
+            .collect();
+        let byte_level = json!({"type":"ByteLevel", "add_prefix_space":false, "use_regex":!split});
+        let pre_tokenizer = if split {
+            json!({"type":"Sequence", "pretokenizers":[
+                {"type":"Split", "pattern":{"Regex":"\\s+|\\S+"},
+                 "behavior":"Isolated", "invert":false},
+                byte_level
+            ]})
+        } else {
+            byte_level
+        };
+        Tokenizer::from_json(json!({
+            "model":{"type":"BPE", "vocab":vocab, "merges":[]},
+            "pre_tokenizer":pre_tokenizer
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn token_dense_output_outgrows_its_size_hint() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut noise = String::new();
+        while noise.len() < 70_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let palette = [
+                'a', 'Z', '7', '!', ' ', ' ', '\n', 'é', '中', '😀', '\u{301}',
+            ];
+            noise.push(palette[(state >> 32) as usize % palette.len()]);
+            if state.is_multiple_of(97) {
+                noise.push_str("an-unbroken-piece-longer-than-fifteen-bytes");
+            }
+        }
+        let mut inputs = vec![noise];
+        for len in [1usize, 2, 5, 255, 256, 257, 1_000, 20_000, 70_000] {
+            inputs.push("a1!".repeat(len.div_ceil(3)));
+            inputs.push("a b\n".repeat(len.div_ceil(4)));
+        }
+        let expected = |input: &str| input.bytes().map(u32::from).collect::<Vec<_>>();
+
+        for split in [false, true] {
+            let tokenizer = byte_token_tokenizer(split);
+            for input in &inputs {
+                for parallel_cache in [false, true] {
+                    let ids = tokenizer.try_encode_fused_bpe(input, parallel_cache);
+                    assert_eq!(ids.unwrap(), Some(expected(input)));
+                }
+            }
+            let (ids, lengths) = tokenizer.encode_batch_ragged(&inputs, false).unwrap();
+            assert_eq!(lengths, inputs.iter().map(String::len).collect::<Vec<_>>());
+            assert_eq!(ids, expected(&inputs.concat()));
+            let (ids, lengths) = tokenizer.encode_batch_ragged(&inputs[..1], false).unwrap();
+            assert_eq!(
+                (ids, lengths),
+                (expected(&inputs[0]), vec![inputs[0].len()])
+            );
+        }
+    }
+
+    #[test]
+    fn scanned_pieces_reserve_their_own_output() {
+        let tokenizer = byte_token_tokenizer(false);
+        let bpe = tokenizer.model().bpe().unwrap();
+        let input = "a1!b2?c3.".repeat(700);
+        for parallel_cache in [false, true] {
+            // No size hint and no capacity: each flush must make room for its four-lane writes.
+            // Pieces of two to five bytes first miss mid-batch, then hit as four-lane values.
+            let mut out = Vec::new();
+            bpe.append_scanned_bpe_ids("", &mut out, parallel_cache, |stream| {
+                let mut start = 0;
+                for width in [1, 1, 2, 1, 4, 3, 1, 5, 1, 1].into_iter().cycle() {
+                    let end = (start + width).min(input.len());
+                    unsafe { stream.push(&input, start, end) };
+                    start = end;
+                    if start == input.len() {
+                        break;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(out, input.bytes().map(u32::from).collect::<Vec<_>>());
+        }
     }
 
     #[test]
