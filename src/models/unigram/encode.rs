@@ -40,12 +40,29 @@ impl Tokenizer {
         metaspace: &Metaspace,
         out: &mut Vec<u32>,
     ) -> Result<bool, Error> {
-        if input.len() >= pre_tokenized::PARALLEL_INPUT_BYTES
-            && pre_tokenized::inner_parallelism_enabled()
-            && !self
-                .added_tokens
-                .as_ref()
-                .is_some_and(AddedTokens::has_normalized)
+        if input.len() < pre_tokenized::PARALLEL_INPUT_BYTES
+            || !pre_tokenized::inner_parallelism_enabled()
+        {
+            let segments = self.segment_input(input);
+            let mut word = String::new();
+            let mut scratch = ViterbiScratch::default();
+            out.reserve(crate::output_capacity(input.len()));
+            self.for_each_normalized_segment(&segments, |segment| match segment {
+                Segment::Token(id) => {
+                    out.push(id);
+                    Ok(())
+                }
+                Segment::Text(text) => metaspace.for_each_word_piece(text, &mut word, |piece| {
+                    unigram.append_viterbi_ids(piece, out, &mut scratch)
+                }),
+            })
+            .map_err(Error::Model)?;
+            return Ok(true);
+        }
+        if !self
+            .added_tokens
+            .as_ref()
+            .is_some_and(AddedTokens::has_normalized)
             && let Some(anchors) = match &self.normalizer {
                 None => Some(&ASCII_WS_ANCHORS),
                 Some(normalizer) => normalizer.partition_anchor_table(),

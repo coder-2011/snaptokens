@@ -139,31 +139,35 @@ impl Metaspace {
         scratch: &mut String,
         mut emit: impl FnMut(&str) -> Result<(), E>,
     ) -> Result<(), E> {
-        super::WhitespaceSplit::for_each_word(text, |start, end| {
-            self.emit_word_pieces(&text[start..end], scratch, &mut emit)
-        })
-    }
-
-    fn emit_word_pieces<E>(
-        &self,
-        word: &str,
-        scratch: &mut String,
-        emit: &mut impl FnMut(&str) -> Result<(), E>,
-    ) -> Result<(), E> {
-        if word.is_empty() {
-            return Ok(());
-        }
-        let piece: &str = if self.prepend_scheme == MetaspacePrependScheme::Always
-            && !word.starts_with(self.replacement)
-        {
-            scratch.clear();
-            scratch.push(self.replacement);
-            scratch.push_str(word);
-            scratch
-        } else {
-            word
+        let mut emit_span = |span: &str| {
+            if self.prepend_scheme == MetaspacePrependScheme::Always
+                && !span.starts_with(self.replacement)
+            {
+                scratch.clear();
+                scratch.push(self.replacement);
+                scratch.push_str(span);
+                emit(scratch)
+            } else {
+                emit(span)
+            }
         };
-        self.for_each_marker_range(piece, |start, end| emit(&piece[start..end]))
+        let mut start = 0;
+        for (offset, character) in text.char_indices() {
+            if character.is_whitespace() {
+                if start < offset {
+                    emit_span(&text[start..offset])?;
+                }
+                start = offset + character.len_utf8();
+            } else if self.split && character == self.replacement && start < offset {
+                // Metaspace keeps an interior marker at the start of the next piece.
+                emit_span(&text[start..offset])?;
+                start = offset;
+            }
+        }
+        if start < text.len() {
+            emit_span(&text[start..])?;
+        }
+        Ok(())
     }
 
     fn append_whitespace_free(&self, text: &str, buffer: &mut String, splits: &mut Vec<PtSplit>) {

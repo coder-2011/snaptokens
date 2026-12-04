@@ -1,4 +1,8 @@
-use std::{collections::HashMap, fmt};
+use std::{
+    collections::HashMap,
+    fmt,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use crate::unchecked_vec::UncheckedVec;
 use bincode::{Decode, Encode};
@@ -13,11 +17,27 @@ const UNREACHED_START: usize = usize::MAX;
 pub struct Unigram {
     id_to_token: Vec<String>,
     scores: UncheckedVec<f64>,
-    token_to_id: HashMap<String, u32>,
+    token_to_id: HashMap<Box<str>, VocabEntry>,
     automaton: Option<DoubleArrayAhoCorasick<u32>>,
     unk_id: Option<u32>,
     min_score: f64,
     byte_fallback_ids: Option<[Option<u32>; 256]>,
+}
+
+// An exact spelling need not be its own best Unigram segmentation. Certify it only
+// after the full encoder emits that single ID. Boxed immutable keys keep the lookup buckets no larger than `(String, u32)`.
+struct VocabEntry {
+    id: u32,
+    singleton: AtomicBool,
+}
+
+impl Clone for VocabEntry {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id,
+            singleton: self.singleton.load(Ordering::Relaxed).into(),
+        }
+    }
 }
 
 impl fmt::Debug for Unigram {
@@ -106,7 +126,13 @@ impl Unigram {
                 return Err("Unigram piece score must be finite".into());
             }
             min_score = min_score.min(score);
-            token_to_id.insert(token.clone(), id as u32);
+            token_to_id.insert(
+                token.as_str().into(),
+                VocabEntry {
+                    id: id as u32,
+                    singleton: false.into(),
+                },
+            );
             id_to_token.push(token);
             scores.push(score);
         }
@@ -114,7 +140,9 @@ impl Unigram {
         let byte_fallback_ids = byte_fallback.then(|| {
             let mut ids = [None; 256];
             for byte in 0..=255u8 {
-                ids[byte as usize] = token_to_id.get(&format!("<0x{byte:02X}>")).copied();
+                ids[byte as usize] = token_to_id
+                    .get(format!("<0x{byte:02X}>").as_str())
+                    .map(|entry| entry.id);
             }
             ids
         });
@@ -143,12 +171,26 @@ impl Unigram {
         let Some(automaton) = &self.automaton else {
             return self.tokenize_without_matches(input, out);
         };
+        let entry = self.token_to_id.get(input);
+        if let Some(entry) = entry
+            && entry.singleton.load(Ordering::Relaxed)
+        {
+            out.push(entry.id);
+            return Ok(());
+        }
+        let start = out.len();
         self.tokenize_matches_into(
             input,
             out,
             scratch,
             automaton.find_overlapping_iter(input.as_bytes()),
-        )
+        )?;
+        if let Some(entry) = entry
+            && out[start..] == [entry.id]
+        {
+            entry.singleton.store(true, Ordering::Relaxed);
+        }
+        Ok(())
     }
 
     // Unreached boundaries have score 0.0, matching Hugging Face's default best-path nodes.
@@ -269,7 +311,7 @@ impl Unigram {
 
     /// Returns the vocabulary ID for exact token text.
     pub fn token_to_id(&self, token: &str) -> Option<u32> {
-        self.token_to_id.get(token).copied()
+        self.token_to_id.get(token).map(|entry| entry.id)
     }
 
     /// Returns the number of entries in the model vocabulary.
@@ -319,7 +361,7 @@ impl Unigram {
             }
             let unknown = &input[start..end];
             // Resolve a fused unknown spelling in the vocabulary before attempting byte fallback.
-            if let Some(&id) = self.token_to_id.get(unknown) {
+            if let Some(id) = self.token_to_id(unknown) {
                 out.push(id);
             } else if !self.emit_byte_fallback_ids(unknown, out) {
                 out.push(piece.id);
@@ -378,14 +420,17 @@ pub(crate) struct ViterbiScratch {
 
 fn build_automaton(
     tokens: &[String],
-    token_to_id: &HashMap<String, u32>,
+    token_to_id: &HashMap<Box<str>, VocabEntry>,
 ) -> Result<Option<DoubleArrayAhoCorasick<u32>>, String> {
     let patterns = tokens
         .iter()
         .enumerate()
         .filter_map(|(id, token)| {
-            (token_to_id.get(token) == Some(&(id as u32)) && !token.is_empty())
-                .then_some((token.as_str(), id as u32))
+            (token_to_id
+                .get(token.as_str())
+                .is_some_and(|entry| entry.id == id as u32)
+                && !token.is_empty())
+            .then_some((token.as_str(), id as u32))
         })
         .collect::<Vec<_>>();
     (!patterns.is_empty())
@@ -451,6 +496,35 @@ mod tests {
             false,
         );
         assert_eq!(ids(&unigram, "abc").unwrap(), vec![1, 3]);
+    }
+
+    #[test]
+    fn whole_spelling_shortcut_requires_an_exact_viterbi_certificate() {
+        let unigram = model(
+            &[
+                ("<unk>", 0.0),
+                ("a", -1.0),
+                ("b", -1.0),
+                ("ab", -3.0),
+                ("ba", -2.0),
+            ],
+            false,
+        );
+        for _ in 0..2 {
+            assert_eq!(ids(&unigram, "ab").unwrap(), [1, 2]);
+            assert_eq!(ids(&unigram, "ba").unwrap(), [4]);
+        }
+        assert!(
+            !unigram.token_to_id["ab"]
+                .singleton
+                .load(super::Ordering::Relaxed)
+        );
+        assert!(
+            unigram.token_to_id["ba"]
+                .singleton
+                .load(super::Ordering::Relaxed)
+        );
+        assert_eq!(ids(&unigram.clone(), "ba").unwrap(), [4]);
     }
 
     #[test]
