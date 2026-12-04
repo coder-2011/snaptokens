@@ -93,7 +93,7 @@ pub(crate) fn load_or_create<T, E>(
         Err(error) => return Err(Error::from(error).into()),
     };
 
-    let (config, payload) = from_json_bytes(&source)?;
+    let (config, payload) = from_json_bytes(source)?;
     // Publish only after the consumer accepts the complete configuration.
     let tokenizer = construct(config).map_err(LoadError::Construct)?;
     let encoded = encode_file(&payload)?;
@@ -101,8 +101,9 @@ pub(crate) fn load_or_create<T, E>(
     Ok(tokenizer)
 }
 
-fn from_json_bytes(source: &[u8]) -> Result<(TokenizerJson, Payload), Error> {
-    let mut json: Value = serde_json::from_slice(source)?;
+fn from_json_bytes(source: Vec<u8>) -> Result<(TokenizerJson, Payload), Error> {
+    let mut json: Value = serde_json::from_slice(&source)?;
+    drop(source);
     let object = json
         .as_object_mut()
         .ok_or_else(|| Error::St("tokenizer JSON root must be an object".into()))?;
@@ -534,7 +535,7 @@ mod tests {
             let source =
                 serde_json::to_vec(&serde_json::json!({"model": model, "metadata": "preserved"}))
                     .unwrap();
-            let (_, payload) = from_json_bytes(&source).unwrap();
+            let (_, payload) = from_json_bytes(source).unwrap();
             let file = encode_file(&payload).unwrap();
             let expected = [
                 "b938c7e5fe23e0a34dbc736d88fc1e320860ba77dbb608ea612de4c529d53485",
@@ -549,7 +550,7 @@ mod tests {
     #[test]
     fn malformed_pipeline_precedes_native_table_validation() {
         let source = serde_json::to_vec(&fixture(true)).unwrap();
-        let (_, Payload::Bpe(mut payload)) = from_json_bytes(&source).unwrap() else {
+        let (_, Payload::Bpe(mut payload)) = from_json_bytes(source).unwrap() else {
             unreachable!()
         };
         let mut tables = bincode::encode_to_vec(&payload.bpe, bincode_config()).unwrap();
@@ -659,7 +660,7 @@ mod tests {
         fs::write(&json_path, &source).unwrap();
         Tokenizer::load_file_with_st_cache(&json_path).unwrap();
         let original = fs::read(&st_path).unwrap();
-        let (_, payload) = from_json_bytes(&invalid).unwrap();
+        let (_, payload) = from_json_bytes(invalid).unwrap();
         let corrupted = encode_file(&payload).unwrap();
         fs::write(&st_path, corrupted).unwrap();
         let recovered = Tokenizer::load_file_with_st_cache(&json_path).unwrap();
