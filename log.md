@@ -4950,3 +4950,17 @@ are kept beside the digests of the archived bytes.
 See the [mechanism screens](autoresearch/results/st-20261205/mechanisms/README.md)
 and [remaining lanes](autoresearch/results/st-20261205/frontiers/README.md) for
 exact workload sizes, tested commits, controls, pending gates and follow-ups.
+
+### Fix multi-merge vocabulary tokens misclassified as BPE orphans (2026-12-05)
+
+Parent SHA: `63fb511626d3bb6b70ce55cd6c80bc52a924b6b5`.
+Hypothesis: `reduce_decomposition_tokens` overwrites each merged token with its right neighbour (`copy_within(best_pos + 1..len, best_pos)`), so every vocabulary token that needs two or more merges is classified as an orphan when `ignore_merges` is false.
+Measured hot cost: on 256 novel 4 KiB enwik8 windows, Qwen-3 and DeepSeek-V3.2 run 71–110 short cache-miss merges per call at about 0.7–0.8 µs each (65–87% of encode time); 21–55 of them yield one vocabulary token (` the`, ` and`, ` in`) that is absent from `fused_cache_seeds` because it is marked orphan.
+Invariant that makes the shorter path exact: after the fix, the reduction replays the configured merge ranks over the token's initial symbols (lowest rank, leftmost position), so a token is non-orphan exactly when BPE of its spelling ends in that token. Seeds and the direct exact-token match then return what merging would.
+Representation being preserved or changed: unchanged tables and formats; only the computed `is_orphan`, `unmerge_map` and seed contents change. Existing `.st` snapshots keep their persisted (conservative, still exact) orphan flags until rebuilt.
+Expected winning strata: novel and first-use encode for ByteLevel models with `ignore_merges = false` (Qwen, DeepSeek, GPT-2, MiniMax, Phi-4-mini) and Gemma's exact-token shortcut.
+Expected adverse strata: construction (`fused_cache_seeds` grows) and seed-insert time on a cache bind.
+Smallest files that need changing: `src/models/bpe.rs` (one line plus a regression test).
+Mechanism evidence: debug run printed `" the" id=279 orphan=Some(true) packed_is_seed=false`; a Python replay of the Qwen-3 merges gives `Pair(270, 68, 279)`.
+Acceptance rule: exact HF 0.22.2 output for every vocabulary spelling and corpus window on all 14 models; no material load/RSS regression.
+Rejection rule: any mismatch.
