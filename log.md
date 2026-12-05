@@ -5004,3 +5004,17 @@ IDs); files shrank 11.56–36.01% and the atomic/recovery checks passed. T5 warm
 historical 59.1 ms comparator, and neither run met 55 ms. Keep local: no
 promotion, push, or PR. The long partition integration test did not finish
 under bounded runs; do not infer a failure or claim a complete integration pass.
+
+Promotion recheck on `8552d4c2` (includes #84 NFC and #85 decomposition fixes):
+all 14 models again match pinned HF 0.22.2 on JSON, fresh legacy, and new
+snapshots (11,594 rows and 17,231,967 IDs). Atomic creation and recovery passed;
+files were 11.56–36.01% smaller. Six matched AB/BA and three A/A pairs/model
+measured GPT-OSS 90.64 → 56.74 ms, 79.12 → 36.15 MiB load HWM and 47.16 →
+33.72 MiB RSS; Qwen-3 52.72 → 34.80 ms; DeepSeek-V3.2 43.92 → 30.54 ms;
+Gemma-3 105.97 → 46.68 ms; T5-base 64.20 → 63.50 ms. T5 v4 vs v7 in the same
+candidate binary shows warm 64 KiB 1.0025× [0.9902, 1.0287], not a reproduced
+64 KiB wire regression. Strict Clippy (both feature modes) and 218 release
+unit tests passed. Release integration had 43 passes and 10 existing ignores;
+the remaining partition stress test reached the bounded timeout without an
+assertion failure. The 55 ms stretch goal was not a promotion threshold; keep
+that miss, the warm control signals, and the incomplete test visible in review.
