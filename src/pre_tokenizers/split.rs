@@ -533,6 +533,31 @@ mod tests {
     }
 
     #[test]
+    fn long_s_contractions_match_hugging_face_at_byte_seams() {
+        for pattern in [
+            PatternId::LlamaContraction,
+            PatternId::Kimi,
+            PatternId::Qwen,
+            PatternId::QwenMark,
+            PatternId::PhiGlm,
+            PatternId::Gpt2CaseInsensitive,
+            PatternId::Gpt2,
+            PatternId::Llama,
+        ] {
+            let regex = json!({"Regex": pattern.pattern()});
+            assert_matches_hf(&regex, "Isolated", false, " I'ſ");
+            for offset in 0..64 {
+                let input = format!(
+                    "{} I'ſ's 'ſword 汉'ſx a'ß {}",
+                    " ".repeat(offset),
+                    "end ".repeat(20)
+                );
+                assert_matches_hf(&regex, "Isolated", false, &input);
+            }
+        }
+    }
+
+    #[test]
     fn invalid_regex_is_rejected() {
         let error =
             Split::from_config(&json!({"Regex": "(unclosed"}), "Isolated", false).unwrap_err();

@@ -4904,3 +4904,17 @@ Wave 3 #71 subsequently landed at `53116c28`: the stable-ABI binding avoids a
 redundant copy. Eight pinned pairs/model gave 1.010× affected vs 0.998× controls,
 inside calibration drift. This is an allocation improvement, not a throughput
 promotion. The 124-cell merged matrix did not benchmark #71. Do not count retries or independent reviews as independent replications.
+
+### Correctness: recognize Unicode case folding in fixed contractions (#73)
+
+Parent SHA: `86dcfea1cf1746e33ed61a4914881dd7a70f3851`.
+Hypothesis: The pinned HF regex folds U+017F to `s` in case-insensitive contraction suffixes; the fixed scalar fallback only folds ASCII.
+Measured hot cost: Not a throughput optimization; check the fallback without adding work to SIMD classification or common ASCII suffix matches.
+Invariant: Match only the literal contraction alternatives in the configured grammar; case-sensitive GPT-2 must not fold U+017F.
+Representation: Preserve offsets and SIMD masks; consume the UTF-8 width of the actual suffix.
+Expected winning strata: Exact split boundaries and IDs for contractions containing long s.
+Expected adverse strata: Additional fallback checks on failed scalar contractions.
+Smallest files: Scalar contraction helper and focused HF boundary tests.
+Mechanism evidence: On both pinned GPT-OSS and Phi-4-mini, `" I'ſ"` encodes as `[357,6,70067]` instead of `[3413,70067]` (HF 0.22.2).
+Acceptance rule: Exact reference boundaries at byte seams for all affected grammars, real reproducer IDs, no material performance/resource regression.
+Rejection rule: New split, ISA, or resource regression.
