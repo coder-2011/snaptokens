@@ -12,6 +12,7 @@ use snaptokens::json_structs::{
     LoadError, PaddingParams, PaddingStrategy, PostProcessorConfig, TokenizerJson,
     TruncationParams, TruncationStrategy,
 };
+use snaptokens::post_processors::PostProcessor;
 
 /// Shortest single-row decode whose work justifies releasing the GIL.
 const GIL_RELEASE_MIN_DECODE_IDS: usize = 64;
@@ -28,6 +29,26 @@ enum Metadata<T> {
 }
 
 impl<T: Copy + PartialEq> Metadata<T> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Repeated { len, .. } => *len,
+            Self::Values(values) => values.len(),
+        }
+    }
+
+    fn at(&self, index: usize) -> T {
+        match self {
+            Self::Repeated { value, .. } => *value,
+            Self::Values(values) => values[index],
+        }
+    }
+
+    fn concatenated(&self, other: &Self) -> Self {
+        let mut combined = self.clone();
+        combined.append(other);
+        combined
+    }
+
     fn to_vec(&self) -> Vec<T> {
         match self {
             Self::Repeated { value, len } => vec![*value; *len],
@@ -1283,26 +1304,94 @@ impl PyTokenizer {
         py: Python<'_>,
     ) -> PyResult<Py<PyEncoding>> {
         if let Some(pair) = pair {
+            let state = self.read();
             // Hugging Face truncates inside post_process; reject rather than diverge.
-            if self.read().truncation.is_some() {
+            if state.truncation.is_some() {
                 return Err(PyNotImplementedError::new_err(
                     "pair post-processing does not support truncation; call no_truncation() first",
                 ));
             }
-            let (first, first_truncated) = {
-                let enc = encoding.borrow(py);
-                (enc.ids.clone(), enc.truncated)
-            };
-            let (second, second_truncated) = {
-                let enc = pair.borrow(py);
-                (enc.ids.clone(), enc.truncated)
-            };
-            let combined = self
-                .read()
-                .inner
-                .post_process_pair(first, second, add_special_tokens);
+            let first = encoding.borrow(py);
+            let second = pair.borrow(py);
+            let processor = state.inner.post_processor();
+            let combined = state.inner.post_process_pair(
+                first.ids.clone(),
+                second.ids.clone(),
+                add_special_tokens,
+            );
             let mut processed = PyEncoding::from_processed(combined, 2);
-            processed.truncated = first_truncated || second_truncated;
+            processed.truncated = first.truncated || second.truncated;
+            if processor.is_none()
+                && first.type_ids.len() == first.ids.len()
+                && second.type_ids.len() == second.ids.len()
+            {
+                processed.type_ids = first.type_ids.concatenated(&second.type_ids);
+            }
+
+            // Freshly encoded rows already have the masks produced by the core.
+            let default_masks = |enc: &PyEncoding| {
+                matches!(enc.attention_mask, Metadata::Repeated { value: 1, len } if len == enc.ids.len())
+                    && matches!(enc.special_tokens_mask, Metadata::Repeated { value: 0, len } if len == enc.ids.len())
+            };
+            let aligned_masks = |enc: &PyEncoding| {
+                enc.attention_mask.len() == enc.ids.len()
+                    && enc.special_tokens_mask.len() == enc.ids.len()
+            };
+            if (default_masks(&first) && default_masks(&second))
+                || !aligned_masks(&first)
+                || !aligned_masks(&second)
+            {
+                return Py::new(py, processed);
+            }
+
+            match processor {
+                None | Some(PostProcessor::ByteLevel) => {
+                    // The output keeps both rows in order without inserting tokens.
+                    processed.attention_mask =
+                        first.attention_mask.concatenated(&second.attention_mask);
+                    processed.special_tokens_mask = first
+                        .special_tokens_mask
+                        .concatenated(&second.special_tokens_mask);
+                }
+                Some(PostProcessor::TemplateProcessing(_)) => {
+                    // Replay positions, not token values: templates can reorder or
+                    // duplicate inputs, and token IDs can equal special IDs.
+                    let split = first.ids.len();
+                    if let Some(len) = split
+                        .checked_add(second.ids.len())
+                        .and_then(|len| u32::try_from(len).ok())
+                    {
+                        let markers = state.inner.post_process_pair(
+                            (0..split as u32).collect(),
+                            (split as u32..len).collect(),
+                            add_special_tokens,
+                        );
+                        let mut attention = Vec::with_capacity(markers.ids.len());
+                        let mut mask = Vec::with_capacity(markers.ids.len());
+                        for (id, special) in
+                            markers.ids.into_iter().zip(markers.special_tokens_mask)
+                        {
+                            let index = id as usize;
+                            if special == 1 {
+                                attention.push(1);
+                                mask.push(1);
+                            } else {
+                                let (source, pos) = if index < split {
+                                    (&*first, index)
+                                } else {
+                                    (&*second, index - split)
+                                };
+                                attention.push(source.attention_mask.at(pos));
+                                mask.push(source.special_tokens_mask.at(pos));
+                            }
+                        }
+                        processed.attention_mask = Metadata::Values(attention);
+                        processed.special_tokens_mask = Metadata::Values(mask);
+                    }
+                }
+                // Chained templates need piece-preserving processing (issue #78).
+                Some(PostProcessor::Sequence(_)) => {}
+            }
             return Py::new(py, processed);
         }
         let (ids, attention, input_mask, sequence_ids, word_ids, truncated) = {

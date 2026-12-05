@@ -337,3 +337,97 @@ def test_transformers_patch_encodes_pairs(tmp_path) -> None:
         assert result["attention_mask"] == expected["attention_mask"]
     finally:
         snaptokens.unpatch_transformers()
+
+
+@pytest.mark.parametrize("direction", ["left", "right"])
+@pytest.mark.parametrize("add_special_tokens", [True, False])
+@pytest.mark.parametrize("kind", ["template", "reordered", "none", "bytelevel"])
+def test_post_process_pair_preserves_padded_metadata(
+    tmp_path, direction, add_special_tokens, kind
+) -> None:
+    config = _pair_template_config()
+    if kind == "reordered":
+        pieces = config["post_processor"]["pair"]
+        config["post_processor"]["pair"] = [pieces[3], pieces[2], pieces[1], pieces[4]]
+    elif kind == "none":
+        config["post_processor"] = None
+    elif kind == "bytelevel":
+        config["post_processor"] = {
+            "type": "ByteLevel", "add_prefix_space": True,
+            "trim_offsets": True, "use_regex": True,
+        }
+    tokenizer = _load(tmp_path, config)
+    reference = _load_reference(config)
+    for processor in (tokenizer, reference):
+        processor.enable_padding(length=4, direction=direction, pad_id=0, pad_type_id=7)
+    inputs = [
+        (processor.encode("a", add_special_tokens=False),
+         processor.encode("b", add_special_tokens=False))
+        for processor in (tokenizer, reference)
+    ]
+    for processor in (tokenizer, reference):
+        processor.no_padding()
+    ours = tokenizer.post_process(*inputs[0], add_special_tokens=add_special_tokens)
+    theirs = reference.post_process(*inputs[1], add_special_tokens=add_special_tokens)
+    for field in ("ids", "type_ids", "special_tokens_mask", "attention_mask"):
+        assert getattr(ours, field) == getattr(theirs, field), field
+
+
+@pytest.mark.parametrize(
+    "first_types,second_types", [([], [0]), ([0], []), ([], [4, 5])]
+)
+@pytest.mark.parametrize("add_special_tokens", [True, False])
+def test_post_process_pair_invalid_type_lengths_use_baseline(
+    tmp_path, first_types, second_types, add_special_tokens
+) -> None:
+    config = _pair_template_config()
+    config["post_processor"] = None
+    tokenizer = _load(tmp_path, config)
+    first = tokenizer.encode("a", add_special_tokens=False)
+    second = tokenizer.encode("b", add_special_tokens=False)
+    first.type_ids = first_types
+    second.type_ids = second_types
+    result = tokenizer.post_process(first, second, add_special_tokens)
+    assert result.ids == [0, 1]
+    assert result.type_ids == [0, 1]
+    assert result.attention_mask == [1, 1]
+    assert result.special_tokens_mask == [0, 0]
+
+
+@pytest.mark.parametrize("kind", ["template", "none", "bytelevel"])
+@pytest.mark.parametrize("add_special_tokens", [True, False])
+@pytest.mark.parametrize("custom_types", [True, False])
+def test_post_process_pair_default_masks(
+    tmp_path, kind, add_special_tokens, custom_types
+) -> None:
+    config = _pair_template_config()
+    if kind == "none":
+        config["post_processor"] = None
+    elif kind == "bytelevel":
+        config["post_processor"] = {
+            "type": "ByteLevel",
+            "add_prefix_space": True,
+            "trim_offsets": True,
+            "use_regex": True,
+        }
+    tokenizer = _load(tmp_path, config)
+    first = tokenizer.encode("a b", add_special_tokens=False)
+    second = tokenizer.encode("b", add_special_tokens=False)
+    if custom_types:
+        first.type_ids = [4, 5]
+        second.type_ids = [6]
+
+    result = tokenizer.post_process(first, second, add_special_tokens)
+
+    if kind == "template" and add_special_tokens:
+        assert result.ids == [2, 0, 1, 3, 1, 3]
+        assert result.type_ids == [0, 0, 0, 1, 1, 1]
+        assert result.special_tokens_mask == [1, 0, 0, 1, 0, 1]
+    else:
+        assert result.ids == [0, 1, 1]
+        assert result.special_tokens_mask == [0, 0, 0]
+        if kind == "none":
+            assert result.type_ids == ([4, 5, 6] if custom_types else [0, 0, 0])
+        else:
+            assert result.type_ids == [0, 0, 1]
+    assert result.attention_mask == [1] * len(result.ids)
