@@ -1,0 +1,331 @@
+rustc 1.100.1 (20ddd0171 2026-11-25)
+0,0
+1,1
+2,0
+3,1
+sha=2fa66e7570248fc5d6dfd841a452f23479f519e7
+warning: `package.homepage` is redundant with `package.repository`
+  --> Cargo.toml:17:12
+   |
+16 | repository = "https://github.com/coder-2011/snaptokens"
+   |              ------------------------------------------
+17 | homepage = "https://github.com/coder-2011/snaptokens"
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `snaptokens` (manifest) generated 1 warning
+   Compiling snaptokens v0.2.7 (<worktree>)
+    Finished `release` profile [optimized] target(s) in 1m 29s
+9045529ab6f1d9ef8667fcce0668b420a143e14867a46f3f31f32f2ac23052b4  <cargo-target>/release/build/snaptokens/4bbc9f17074a873f/out/snaptokens-4bbc9f17074a873f
+CELL 1 gpt-2 1 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-2 serial 1 before 0 68 24796 27444
+DIAG gpt-2 serial 1 first 1 7537614 36316 36316
+DIAG gpt-2 serial 1 warm 48 7718104 36316 36316
+DIAG gpt-2 serial 1 novel 32 32183701 36316 36316
+DIAG gpt-2 serial 1 noanchor 32 9312556 37340 37340
+PARITY gpt-2 serial 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 1.86s
+
+CELL 1 gpt-2 1 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-2 forced 1 before 0 73 24840 27480
+DIAG gpt-2 forced 1 first 1 10746373 49312 49312
+DIAG gpt-2 forced 1 warm 48 8547131 49316 49316
+DIAG gpt-2 forced 1 novel 32 34960871 50588 50588
+DIAG gpt-2 forced 1 noanchor 32 11348540 61340 61340
+PARITY gpt-2 forced 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 1.93s
+
+CELL 1 gpt-oss 1 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-oss serial 1 before 0 59 130724 188292
+DIAG gpt-oss serial 1 first 1 15461621 141264 188292
+DIAG gpt-oss serial 1 warm 48 8221191 141264 188292
+DIAG gpt-oss serial 1 novel 32 40233590 141264 188292
+DIAG gpt-oss serial 1 noanchor 32 10816533 141264 188292
+PARITY gpt-oss serial 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 4.81s
+
+CELL 1 gpt-oss 1 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-oss forced 1 before 0 74 130484 188024
+DIAG gpt-oss forced 1 first 1 19023591 156104 188024
+DIAG gpt-oss forced 1 warm 48 10822195 156108 188024
+DIAG gpt-oss forced 1 novel 32 43959664 156272 188024
+DIAG gpt-oss forced 1 noanchor 32 27977037 166512 188024
+PARITY gpt-oss forced 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 4.78s
+
+CELL 1 qwen-3 1 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG qwen-3 serial 1 before 0 92 64660 88388
+DIAG qwen-3 serial 1 first 1 7558863 75348 88388
+DIAG qwen-3 serial 1 warm 48 8774617 75348 88388
+DIAG qwen-3 serial 1 novel 32 38591128 75392 88388
+DIAG qwen-3 serial 1 noanchor 32 9283511 75392 88388
+PARITY qwen-3 serial 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 3.42s
+
+CELL 1 qwen-3 1 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG qwen-3 forced 1 before 0 74 64752 88356
+DIAG qwen-3 forced 1 first 1 12612449 89288 89288
+DIAG qwen-3 forced 1 warm 48 11090266 89292 89292
+DIAG qwen-3 forced 1 novel 32 42851918 90564 90564
+DIAG qwen-3 forced 1 noanchor 32 15153696 100804 100804
+PARITY qwen-3 forced 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 3.31s
+
+CELL 1 gpt-2 2 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-2 serial 2 before 0 81 25276 28020
+DIAG gpt-2 serial 2 first 1 7216163 36796 36796
+DIAG gpt-2 serial 2 warm 48 7626615 36796 36796
+DIAG gpt-2 serial 2 novel 32 31688851 36796 36796
+DIAG gpt-2 serial 2 noanchor 32 9282773 37820 37820
+PARITY gpt-2 serial 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 1.85s
+
+CELL 1 gpt-2 2 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-2 forced 2 before 0 70 25164 27772
+DIAG gpt-2 forced 2 first 1 9155312 72236 72236
+DIAG gpt-2 forced 2 warm 48 5883684 72252 72252
+DIAG gpt-2 forced 2 novel 32 23458285 73588 73588
+DIAG gpt-2 forced 2 noanchor 32 11499458 84340 84340
+PARITY gpt-2 forced 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 1.86s
+
+CELL 1 gpt-oss 2 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-oss serial 2 before 0 94 130672 188188
+DIAG gpt-oss serial 2 first 1 15925108 140976 188188
+DIAG gpt-oss serial 2 warm 48 8510103 140976 188188
+DIAG gpt-oss serial 2 novel 32 38152088 140976 188188
+DIAG gpt-oss serial 2 noanchor 32 10039715 140976 188188
+PARITY gpt-oss serial 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 4.25s
+
+CELL 1 gpt-oss 2 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-oss forced 2 before 0 70 130668 188172
+DIAG gpt-oss forced 2 first 1 26549794 178792 188172
+DIAG gpt-oss forced 2 warm 48 9137101 178844 188172
+DIAG gpt-oss forced 2 novel 32 28471709 179024 188172
+DIAG gpt-oss forced 2 noanchor 32 20751580 189264 189264
+PARITY gpt-oss forced 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 4.40s
+
+CELL 1 qwen-3 2 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG qwen-3 serial 2 before 0 102 64756 88504
+DIAG qwen-3 serial 2 first 1 7536821 75444 88504
+DIAG qwen-3 serial 2 warm 48 8829950 75444 88504
+DIAG qwen-3 serial 2 novel 32 39727701 75444 88504
+DIAG qwen-3 serial 2 noanchor 32 9271720 75444 88504
+PARITY qwen-3 serial 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 3.21s
+
+CELL 1 qwen-3 2 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG qwen-3 forced 2 before 0 68 64604 88128
+DIAG qwen-3 forced 2 first 1 15174807 111896 111896
+DIAG qwen-3 forced 2 warm 48 9854039 111980 111980
+DIAG qwen-3 forced 2 novel 32 28585693 113268 113268
+DIAG qwen-3 forced 2 noanchor 32 11524632 123508 123508
+PARITY qwen-3 forced 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 3.28s
+
+CELL 2 gpt-2 1 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-2 forced 1 before 0 90 25328 28080
+DIAG gpt-2 forced 1 first 1 9946420 49732 49732
+DIAG gpt-2 forced 1 warm 48 9025685 49736 49736
+DIAG gpt-2 forced 1 novel 32 35336737 51008 51008
+DIAG gpt-2 forced 1 noanchor 32 11764673 61760 61760
+PARITY gpt-2 forced 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 2.23s
+
+CELL 2 gpt-2 1 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-2 serial 1 before 0 118 25376 28112
+DIAG gpt-2 serial 1 first 1 9461948 36916 36916
+DIAG gpt-2 serial 1 warm 48 13002436 36916 36916
+DIAG gpt-2 serial 1 novel 32 37355814 36916 36916
+DIAG gpt-2 serial 1 noanchor 32 11135202 37940 37940
+PARITY gpt-2 serial 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 2.56s
+
+CELL 2 gpt-oss 1 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-oss forced 1 before 0 88 130580 188172
+DIAG gpt-oss forced 1 first 1 18741446 156136 188172
+DIAG gpt-oss forced 1 warm 48 9233315 156140 188172
+DIAG gpt-oss forced 1 novel 32 37920915 156304 188172
+DIAG gpt-oss forced 1 noanchor 32 21450842 166544 188172
+PARITY gpt-oss forced 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 4.27s
+
+CELL 2 gpt-oss 1 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-oss serial 1 before 0 75 130608 188284
+DIAG gpt-oss serial 1 first 1 16490144 141080 188284
+DIAG gpt-oss serial 1 warm 48 9331979 141080 188284
+DIAG gpt-oss serial 1 novel 32 45075294 141080 188284
+DIAG gpt-oss serial 1 noanchor 32 10109079 141080 188284
+PARITY gpt-oss serial 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 4.31s
+
+CELL 2 qwen-3 1 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG qwen-3 forced 1 before 0 70 64652 88316
+DIAG qwen-3 forced 1 first 1 10854814 89420 89420
+DIAG qwen-3 forced 1 warm 48 9576042 89424 89424
+DIAG qwen-3 forced 1 novel 32 42935195 90696 90696
+DIAG qwen-3 forced 1 noanchor 32 11762591 100936 100936
+PARITY qwen-3 forced 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 3.39s
+
+CELL 2 qwen-3 1 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG qwen-3 serial 1 before 0 60 64368 88092
+DIAG qwen-3 serial 1 first 1 7646537 74932 88092
+DIAG qwen-3 serial 1 warm 48 8544256 74932 88092
+DIAG qwen-3 serial 1 novel 32 38098778 74932 88092
+DIAG qwen-3 serial 1 noanchor 32 9397260 74932 88092
+PARITY qwen-3 serial 1 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 4.40s
+
+CELL 2 gpt-2 2 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-2 forced 2 before 0 138 25164 27904
+DIAG gpt-2 forced 2 first 1 18400215 72124 72124
+DIAG gpt-2 forced 2 warm 48 17041550 72184 72184
+DIAG gpt-2 forced 2 novel 32 54559795 73544 73544
+DIAG gpt-2 forced 2 noanchor 32 17402428 84296 84296
+PARITY gpt-2 forced 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 2.43s
+
+CELL 2 gpt-2 2 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-2 serial 2 before 0 71 24772 27328
+DIAG gpt-2 serial 2 first 1 7568811 36292 36292
+DIAG gpt-2 serial 2 warm 48 7780929 36292 36292
+DIAG gpt-2 serial 2 novel 32 32888101 36292 36292
+DIAG gpt-2 serial 2 noanchor 32 9398790 37316 37316
+PARITY gpt-2 serial 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 1.91s
+
+CELL 2 gpt-oss 2 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-oss forced 2 before 0 82 130480 188104
+DIAG gpt-oss forced 2 first 1 17729643 178620 188104
+DIAG gpt-oss forced 2 warm 48 5640759 178636 188104
+DIAG gpt-oss forced 2 novel 32 22621842 178840 188104
+DIAG gpt-oss forced 2 noanchor 32 21050987 189080 189080
+PARITY gpt-oss forced 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 4.18s
+
+CELL 2 gpt-oss 2 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG gpt-oss serial 2 before 0 96 130656 188148
+DIAG gpt-oss serial 2 first 1 21064389 141184 188148
+DIAG gpt-oss serial 2 warm 48 11955608 141184 188148
+DIAG gpt-oss serial 2 novel 32 54609581 141184 188148
+DIAG gpt-oss serial 2 noanchor 32 14650083 141184 188148
+PARITY gpt-oss serial 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 4.60s
+
+CELL 2 qwen-3 2 forced
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG qwen-3 forced 2 before 0 66 64540 88232
+DIAG qwen-3 forced 2 first 1 9727437 111912 111912
+DIAG qwen-3 forced 2 warm 48 6474530 111920 111920
+DIAG qwen-3 forced 2 novel 32 28175927 113252 113252
+DIAG qwen-3 forced 2 noanchor 32 11578354 123492 123492
+PARITY qwen-3 forced 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 3.18s
+
+CELL 2 qwen-3 2 serial
+
+running 1 test
+test models::bpe::encode::tests::two_part_public_encode_timing ... DIAG qwen-3 serial 2 before 0 341 64648 88220
+DIAG qwen-3 serial 2 first 1 7213242 75352 88220
+DIAG qwen-3 serial 2 warm 48 8754335 75352 88220
+DIAG qwen-3 serial 2 novel 32 39233925 75352 88220
+DIAG qwen-3 serial 2 noanchor 32 9180994 75352 88220
+PARITY qwen-3 serial 2 35 32768 33111
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 3.18s

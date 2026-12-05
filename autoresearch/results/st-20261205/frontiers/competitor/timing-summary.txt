@@ -1,0 +1,14 @@
+1 gpt-2: time serial/forced first=0.826x(0.701/0.951) warm=1.172x(0.903/1.441) novel=0.989x(0.921/1.057) noanchor=0.884x(0.821/0.946)
+  median RSS 37640->61550 KiB, peak 37640->61550 KiB
+1 gpt-oss: time serial/forced first=0.846x(0.813/0.880) warm=0.885x(0.760/1.011) novel=1.052x(0.915/1.189) noanchor=0.429x(0.387/0.471)
+  median RSS 141172->166528 KiB, peak 188288->188098 KiB
+1 qwen-3: time serial/forced first=0.652x(0.599/0.704) warm=0.842x(0.791/0.892) novel=0.894x(0.901/0.887) noanchor=0.706x(0.613/0.799)
+  median RSS 75162->100870 KiB, peak 88240->100870 KiB
+2 gpt-2: time serial/forced first=0.600x(0.788/0.411) warm=0.876x(1.296/0.457) novel=0.977x(1.351/0.603) noanchor=0.674x(0.807/0.540)
+  median RSS 37568->84318 KiB, peak 37568->84318 KiB
+2 gpt-oss: time serial/forced first=0.894x(0.600/1.188) warm=1.525x(0.931/2.120) novel=1.877x(1.340/2.414) noanchor=0.590x(0.484/0.696)
+  median RSS 141080->189172 KiB, peak 188168->189172 KiB
+2 qwen-3: time serial/forced first=0.619x(0.497/0.742) warm=1.124x(0.896/1.352) novel=1.391x(1.390/1.392) noanchor=0.799x(0.805/0.793)
+  median RSS 75398->123500 KiB, peak 88362->123500 KiB
+two-worker novel geometric mean 1.366x, worst novel 0.977x, worst first cand/base 1.667x, worst control 0.590x, memory gate False
+REJECT

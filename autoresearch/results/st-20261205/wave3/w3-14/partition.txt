@@ -1,0 +1,20 @@
+verifying openai-community/gpt2
+model 0 passed
+verifying Qwen/Qwen3-0.6B
+model 1 passed
+verifying Qwen/Qwen3.5-27B
+model 2 passed
+verifying MiniMaxAI/MiniMax-M2.1
+model 3 passed
+verifying deepseek-ai/DeepSeek-V3.2
+model 4 passed
+verifying zai-org/GLM-4.7
+model 5 passed
+verifying hoangquan456/Kimi-K2.5
+model 6 passed
+verifying mistralai/Mistral-Nemo-Instruct-2407
+model 7 passed
+verifying openai/gpt-oss-120b
+model 8 passed
+verifying nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16
+model 9 passed

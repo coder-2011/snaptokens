@@ -1,14 +1,59 @@
 # Snaptokens AutoResearch state
 
-Updated: 2026-12-04
+Updated: 2026-12-05
 
 This file is the compact mutable context for the next optimization campaign. Stable rules live in [`../AGENTS.md`](../AGENTS.md); complete retained and rejected evidence lives in [`../log.md`](../log.md).
 
 ## Status
 
+### Wave 4 checkpoint (2026-12-05)
+
+Live `main` is `8b96b0182e26966ccac7b7724925c900521915b4` (GitHub, checked
+2026-12-05T00:34Z). Since the #75 evidence merge (`bfc61710`) it gained:
+
+- #76 at `392ce3bc`: padded-arena decode copy change.
+- #82 at `f7ee2d32`: README chart only, no runtime change.
+- #74 at `8b96b018`: long-s contraction fix; closes #73. A build of
+  `8b96b018` itself passed 9,776 row-level HF 0.22.2 checks over 14 models and
+  the long-s sentinel (`[3413, 70067]` on Phi-4-mini and GPT-OSS):
+  [receipt](results/st-20261205/wave3/pr74/merged-main-parity.txt). That is
+  correctness only; the merged tree has no timing run.
+
+Still open: draft #72 (Unicode 16 scanner properties, head `631ca40b`), draft
+#81 (narrow #77 pair-mask repair, head `4b5eb88c`), and issues #77–#80. #68 and
+#70 closed unmerged. CI on `8b96b018`: both Python jobs and the artifact smoke
+passed, `benchmark-harness` failed as on earlier heads, and the Rust job was
+still running at the check time. The older cumulative Intel matrix still ends
+at `86dcfea1`. The [follow-up evidence](results/st-20261205/README.md) is
+frozen at its stated cutoff and records what was measured on which head; this
+checkpoint does not alter the frozen general champion or replace earlier
+evidence.
+
+Next steps for #72, in order:
+
+1. Rebase `631ca40b` (still based on `86dcfea1`) onto current `main`. A trial
+   merge with `8b96b018` conflicts only in `log.md`; `scanner.rs` and
+   `split.rs` merge textually with #74, but that combined source has not been
+   built or tested. The earlier local stack `6ce7a2a1` is not this head.
+2. On the rebased head, rerun the exact HF 0.22.2 model parity (10,128 checks
+   on the old head), #72's Unicode 16 cases, and the long-s sentinel, which
+   must stay `[3413, 70067]`.
+3. Settle the open performance question before leaving draft: dense-Unicode
+   Qwen-3 warm time was 5.47% worse in the original run, and both bounded
+   retries accepted 0 of 12 quartets on host-idle gates, so the loss is neither
+   confirmed nor cleared. Rerun on a quiet pinned host; if it persists, either
+   fix it or record it as an accepted cost of the correctness fix. Do not
+   average gate-failed runs.
+4. Still missing for #72: any AMD result and a qualifying Apple M2 timing.
+
+Then take the public-contract discrepancies (#77–80) independently; do not
+count #81 as fixing arbitrary processor chains. For further speed work, isolate
+startup, snapshot creation, warmed encode and decode. A failed identical-binary
+calibration is a reason to stop timing, not to average in more candidate runs.
+
 ### December PR campaign: implementation baseline, not a general champion
 
-`main` at the audit is `53116c28475483c08cfa50270fa2a572adaf10ae`
+`main` at the earlier December 4 audit was `53116c28475483c08cfa50270fa2a572adaf10ae`
 (includes #71, retained for allocation reduction, not a throughput gain). The
 merged Waves 1–2 benchmark still ends at `86dcfea1`. Start a follow-up from a verified current SHA, not from a
 Wave 3 worktree. The [December evidence index](results/st-20261204/README.md)

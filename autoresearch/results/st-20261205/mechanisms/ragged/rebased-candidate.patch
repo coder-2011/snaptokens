@@ -1,0 +1,93 @@
+diff --git a/src/models/bpe/encode.rs b/src/models/bpe/encode.rs
+index b45d8706..81168be2 100644
+--- a/src/models/bpe/encode.rs
++++ b/src/models/bpe/encode.rs
+@@ -454 +454 @@ impl Tokenizer {
+-        let encode_chunk = |chunk: &[S]| {
++        let encode_chunk = |(chunk, chunk_lengths): (&[S], &mut [usize])| {
+@@ -460 +459,0 @@ impl Tokenizer {
+-            let mut lengths = Vec::with_capacity(chunk.len());
+@@ -468 +467 @@ impl Tokenizer {
+-                    for input in chunk {
++                    for (input, length_slot) in chunk.iter().zip(chunk_lengths.iter_mut()) {
+@@ -477 +476 @@ impl Tokenizer {
+-                        lengths.push(end - start);
++                        *length_slot = end - start;
+@@ -483 +482 @@ impl Tokenizer {
+-            Ok::<_, Error>((ids, lengths))
++            Ok(ids)
+@@ -486,0 +486 @@ impl Tokenizer {
++        let mut lengths = vec![0; inputs.len()];
+@@ -488 +488,2 @@ impl Tokenizer {
+-            return encode_chunk(inputs).map(Some);
++            let ids = encode_chunk((inputs, &mut lengths))?;
++            return Ok(Some((ids, lengths)));
+@@ -495,0 +497 @@ impl Tokenizer {
++            .zip(lengths.par_chunks_mut(chunk_size))
+@@ -497,16 +499,2 @@ impl Tokenizer {
+-            .collect::<Vec<Result<_, Error>>>();
+-        if let Some(first_err) = chunks.iter().position(Result::is_err) {
+-            return Err(chunks.into_iter().nth(first_err).unwrap().unwrap_err());
+-        }
+-        let token_count = chunks
+-            .iter()
+-            .map(|chunk| chunk.as_ref().ok().map_or(0, |(ids, _)| ids.len()))
+-            .sum();
+-        let mut ids = Vec::with_capacity(token_count);
+-        let mut lengths = Vec::with_capacity(inputs.len());
+-        for chunk in chunks {
+-            let (chunk_ids, chunk_lengths) = chunk?;
+-            ids.extend(chunk_ids);
+-            lengths.extend(chunk_lengths);
+-        }
+-        Ok(Some((ids, lengths)))
++            .collect::<Vec<_>>();
++        crate::merge_ragged_id_chunks(chunks, lengths).map(Some)
+@@ -1647,0 +1636,47 @@ mod tests {
++    #[test]
++    fn replaced_ragged_preserves_uneven_and_empty_rows() {
++        let pool = rayon::ThreadPoolBuilder::new()
++            .num_threads(4)
++            .build()
++            .unwrap();
++        let replace = json!({"type": "Replace", "pattern": {"String": " "}, "content": "▁"});
++        let config = sentencepiece_config(replace, Value::Null);
++        let ours = Tokenizer::from_json(config.clone()).unwrap();
++        let reference =
++            tokenizers::Tokenizer::from_bytes(serde_json::to_vec(&config).unwrap()).unwrap();
++        assert!(ours.fused_replaced().is_some());
++
++        for (row_count, repeats, parallel) in [(32, 4, false), (32, 50, true), (35, 50, true)] {
++            let rows: Vec<_> = (0..row_count)
++                .map(|row| match row % 8 {
++                    0 | 7 => String::new(),
++                    1 => "<ls>".into(),
++                    2 => "🦀\n▁▁".into(),
++                    _ => " ab. the x ".repeat(repeats + row % 7),
++                })
++                .collect();
++            assert_eq!(
++                rows.iter().map(String::len).sum::<usize>()
++                    > crate::parallel_batch_bytes_for_threads(4),
++                parallel,
++            );
++            for special in [false, true] {
++                let expected: Vec<_> = rows
++                    .iter()
++                    .map(|row| {
++                        reference
++                            .encode(row.as_str(), special)
++                            .unwrap()
++                            .get_ids()
++                            .to_vec()
++                    })
++                    .collect();
++                let (ids, lengths) = pool
++                    .install(|| ours.encode_batch_ragged(&rows, special))
++                    .unwrap();
++                assert_eq!(lengths, expected.iter().map(Vec::len).collect::<Vec<_>>());
++                assert_eq!(ids, expected.concat());
++            }
++        }
++    }
++

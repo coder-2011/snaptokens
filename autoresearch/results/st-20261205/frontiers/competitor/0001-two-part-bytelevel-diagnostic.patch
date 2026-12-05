@@ -1,0 +1,148 @@
+diff --git a/log.md b/log.md
+index 908c1214..5d4651fc 100644
+--- a/log.md
++++ b/log.md
+@@ -2,0 +3,14 @@
++### Wave 4: bounded two-part ByteLevel diagnostic (test-only)
++
++Parent SHA: `bfc6171032aae221f1acfd7c1103234ea200374b`.
++Hypothesis: on eligible 64 KiB ByteLevel scalar inputs, the existing bounded forced-cut planner and Rayon fan-out can reduce the serial encode cost without a new scanner or full input pre-pass.
++Measured hot cost: the ledger's historical single-doc series reports 1,313–1,428 µs for Snaptokens vs 594 µs for fastokens 0.3.7 at 64 KiB. Source confirms the competitor's fused route may fan out at 64 KiB; our production ByteLevel route starts at 128 KiB. The aggregate historical timing does not attribute the latency difference; intermediate timings are diagnostic only.
++Invariant that makes the shorter path exact: existing grammar, normalization eligibility and added-token guards certify each forced seam; BPE cannot cross a pretoken boundary. Keep range order and postprocess once, after assembly.
++Representation being preserved or changed: test-only scheduling harness. No production threshold, cache representation, tokenizer/model selector, normalization, serialization, or API change.
++Expected winning strata: natural 64 KiB documents eligible for fused ByteLevel with nearby exact seam; no dependency on model names beyond test fixtures.
++Expected adverse strata: first-use TLS setup, a single worker, no safe seam, skewed work, documents near the size threshold, already-warm repeats and large-doc behavior.
++Smallest files that need changing: ignored diagnostic test in `src/models/bpe/encode.rs` and this card.
++Mechanism evidence: compare public serial encode, the exact same two-part plan run via the existing code in a one-thread pool, and a two-thread pool, against full HF 0.22.2 IDs. Use fresh, disjoint windows and output-drop-inclusive, balanced rounds only if time is granted. Keep parity-only and timing runs distinguishable.
++Acceptance rule: test correct existing guarded seam behavior, with exact HF IDs including mixed Unicode and a blocked cut; report fair diagnostic timings and RSS separately if run. Treat any production threshold experiment as a separate candidate.
++Rejection rule: do not recommend a production change on unequal IDs, no novel-input directional win, inadequate fresh-cache/resource guards, or unverified extrapolation across families/hosts.
++
+diff --git a/src/models/bpe/encode.rs b/src/models/bpe/encode.rs
+index b45d8706..33488e9f 100644
+--- a/src/models/bpe/encode.rs
++++ b/src/models/bpe/encode.rs
+@@ -1154,0 +1155,124 @@ mod tests {
++    #[test]
++    #[ignore = "local 64 KiB ByteLevel partition diagnostic; requires pinned model files"]
++    fn two_part_bytelevel_parity_diagnostic() {
++        use super::{encode_partitions, forced_piece_end_ranges_with, is_noop_normalizer};
++        use crate::Normalizer;
++        use std::{
++            fs::File,
++            io::{Read, Seek, SeekFrom},
++            path::PathBuf,
++        };
++
++        const LEN: usize = 64 * 1024;
++        let inputs = PathBuf::from(std::env::var_os("SNAPTOKENS_BENCH_INPUTS").unwrap());
++        let pool = |threads| {
++            rayon::ThreadPoolBuilder::new()
++                .num_threads(threads)
++                .build()
++                .unwrap()
++        };
++        let serial = pool(1);
++        let parallel = pool(2);
++        let mut corpus = File::open(inputs.join("corpora/enwik8.txt")).unwrap();
++        let mut docs = Vec::new();
++        for offset in [123456, 654321, 1234567] {
++            let mut bytes = vec![0; LEN];
++            corpus.seek(SeekFrom::Start(offset)).unwrap();
++            corpus.read_exact(&mut bytes).unwrap();
++            let start = bytes.iter().position(|b| b & 0xc0 != 0x80).unwrap();
++            let end = match std::str::from_utf8(&bytes[start..]) {
++                Ok(_) => LEN,
++                Err(error) if error.error_len().is_none() => start + error.valid_up_to(),
++                Err(error) => panic!("invalid UTF-8 in corpus interior: {error}"),
++            };
++            let mut doc = String::from_utf8(bytes[start..end].to_vec()).unwrap();
++            doc.extend(std::iter::repeat_n(' ', LEN - doc.len()));
++            docs.push(doc);
++        }
++        for (left, right) in [("cafe\u{301}L", " \u{3000}Łódź"), ("ชื่อL", "\r\n中文/a")]
++        {
++            let mut doc = "a".repeat(LEN / 2 - left.len());
++            doc.push_str(left);
++            doc.push_str(right);
++            doc.extend(std::iter::repeat_n('b', LEN - doc.len()));
++            docs.push(doc);
++        }
++        docs.push("x".repeat(LEN));
++
++        for name in ["gpt-2", "qwen-3", "gpt-oss", "deepseek-v3-2"] {
++            let path = inputs.join(format!("tokenizers/{name}.json"));
++            let tok = Tokenizer::load_file(&path).unwrap();
++            let reference = tokenizers::Tokenizer::from_file(path).unwrap();
++            let (bpe, splits, byte_level) = tok.fused_byte_level().unwrap();
++            let noop_norm = is_noop_normalizer(tok.normalizer.as_ref());
++            let worker_nfc = matches!(tok.normalizer, Some(Normalizer::Nfc(_)))
++                && !tok
++                    .added_tokens
++                    .as_ref()
++                    .is_some_and(crate::added_tokens::AddedTokens::has_normalized);
++            assert!(
++                match splits {
++                    Some(splits) => splits.can_partition() && (noop_norm || worker_nfc),
++                    None => tok.normalizer.is_none() && byte_level.use_regex(),
++                },
++                "fixture {name} must satisfy the existing forced-cut route"
++            );
++            for (index, doc) in docs.iter().enumerate() {
++                let expected = reference.encode(doc.as_str(), false).unwrap();
++                assert_eq!(
++                    serial.install(|| tok.encode(doc, false)).unwrap(),
++                    expected.get_ids(),
++                    "serial {name} {index}"
++                );
++                let ranges = forced_piece_end_ranges_with(doc, 2, |cut| {
++                    tok.is_safe_forced_cut(doc, cut, true, splits.is_none() || noop_norm)
++                });
++                let Some(ranges) = ranges else {
++                    assert_eq!(index, docs.len() - 1, "no cut: {name} {index}");
++                    continue;
++                };
++                assert_eq!(ranges.len(), 2);
++                for threads in [&serial, &parallel] {
++                    let ids = threads
++                        .install(|| {
++                            encode_partitions(bpe, doc, ranges.clone(), &[], &[], |part, stream| {
++                                if let Some(splits) = splits {
++                                    tok.stream_fused_split(part, splits, stream)
++                                } else {
++                                    tok.stream_fused_byte_level(part, byte_level, stream);
++                                    Ok(())
++                                }
++                            })
++                        })
++                        .unwrap();
++                    assert_eq!(
++                        tok.post_process(ids, false),
++                        expected.get_ids(),
++                        "partition {name} {index}"
++                    );
++                }
++                eprintln!("two-part parity {name} {index} {:?}", ranges);
++            }
++        }
++
++        // A nominal grammar seam after an ASCII letter can still be unsafe for an added token.
++        let (tok, reference) = build_test_tokenizer(
++            json!({"type":"ByteLevel","add_prefix_space":false,"trim_offsets":false,"use_regex":true}),
++            Value::Null,
++            json!([{"id":256,"content":"span cut","single_word":false,"lstrip":false,
++                "rstrip":true,"normalized":false,"special":false}]),
++            Value::Null,
++        );
++        let doc = "x".repeat(LEN / 2 - 4) + "span cut " + &"x".repeat(LEN / 2 - 5);
++        assert_eq!(doc.len(), LEN);
++        assert!(forced_piece_end_ranges_with(&doc, 2, |_| true).is_some());
++        assert!(
++            forced_piece_end_ranges_with(&doc, 2, |cut| tok
++                .is_safe_forced_cut(&doc, cut, true, true))
++            .is_none()
++        );
++        let expected = reference.encode(doc.as_str(), false).unwrap();
++        assert!(expected.get_ids().contains(&256));
++        assert_eq!(tok.encode(&doc, false).unwrap(), expected.get_ids());
++    }
++

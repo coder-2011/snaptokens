@@ -1,0 +1,142 @@
+{
+  "as_of_utc": "2026-12-05T00:27:41Z",
+  "main": "8b96b0182e26966ccac7b7724925c900521915b4",
+  "scope": "PR and issue status snapshot; heads are not necessarily benchmarked revisions. Older merges and decisions remain in the previous archive.",
+  "records": [
+    {
+      "number": 68,
+      "title": "perf(unigram): certify exact vocabulary words and stream Metaspace splits",
+      "url": "https://github.com/coder-2011/snaptokens/pull/68",
+      "kind": "pr",
+      "status": "closed unmerged",
+      "head": "5468e48516faf9634aec1424e75d7a893447725f",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "merge": null
+    },
+    {
+      "number": 69,
+      "title": "perf(scanner): use integer carries for SIMD run masks",
+      "url": "https://github.com/coder-2011/snaptokens/pull/69",
+      "kind": "pr",
+      "status": "closed unmerged",
+      "head": "4c18c226ea69bf9e54ddbe463a6418b53e2e6b08",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "merge": null
+    },
+    {
+      "number": 70,
+      "title": "perf: vectorize added-token start-byte prefilter",
+      "url": "https://github.com/coder-2011/snaptokens/pull/70",
+      "kind": "pr",
+      "status": "closed unmerged",
+      "head": "eada7cf4180409df9d29ece2a60f79b877224c10",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "merge": null
+    },
+    {
+      "number": 71,
+      "title": "perf(python): retain PyO3 UTF-8 backing for scalar and pair inputs",
+      "url": "https://github.com/coder-2011/snaptokens/pull/71",
+      "kind": "pr",
+      "status": "merged",
+      "head": "9696cc3085cb23a1715e7be31e415437f5bb8b89",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "merge": "53116c28475483c08cfa50270fa2a572adaf10ae"
+    },
+    {
+      "number": 72,
+      "title": "Match Hugging Face Unicode 16 in fixed tokenizer scanners",
+      "url": "https://github.com/coder-2011/snaptokens/pull/72",
+      "kind": "pr",
+      "status": "open draft",
+      "head": "631ca40b7131f7564a08f48bd01184d6cad547c5",
+      "base": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+      "merge": null
+    },
+    {
+      "number": 73,
+      "title": "Fixed scanners: case-insensitive contractions miss U+017F, changing GPT-OSS and Phi-4-mini token IDs",
+      "url": "https://github.com/coder-2011/snaptokens/issues/73",
+      "kind": "issue",
+      "status": "closed"
+    },
+    {
+      "number": 74,
+      "title": "Match Unicode long s in case-insensitive fixed-scanner contractions",
+      "url": "https://github.com/coder-2011/snaptokens/pull/74",
+      "kind": "pr",
+      "status": "merged",
+      "head": "42f064724c8a9ce53a21b2983ff3cfe0c0ebe80e",
+      "base": "bfc6171032aae221f1acfd7c1103234ea200374b",
+      "merge": "8b96b0182e26966ccac7b7724925c900521915b4"
+    },
+    {
+      "number": 75,
+      "title": "Record December tokenizer experiments with verifiable evidence",
+      "url": "https://github.com/coder-2011/snaptokens/pull/75",
+      "kind": "pr",
+      "status": "merged",
+      "head": "07082febd26c7f30793d612ca7fc25265f027134",
+      "base": "53116c28475483c08cfa50270fa2a572adaf10ae",
+      "merge": "bfc6171032aae221f1acfd7c1103234ea200374b"
+    },
+    {
+      "number": 76,
+      "title": "perf(decode): skip redundant padded-arena source checks",
+      "url": "https://github.com/coder-2011/snaptokens/pull/76",
+      "kind": "pr",
+      "status": "merged",
+      "head": "d8eb2944907a5e2e4fe394c30a5b1bfe805c3eef",
+      "base": "bfc6171032aae221f1acfd7c1103234ea200374b",
+      "merge": "392ce3bc7e480d5bcfa656002d2afa1050612ad1"
+    },
+    {
+      "number": 77,
+      "title": "Pair post_process drops padded inputs attention and special masks",
+      "url": "https://github.com/coder-2011/snaptokens/issues/77",
+      "kind": "issue",
+      "status": "open"
+    },
+    {
+      "number": 78,
+      "title": "Processor sequence merges pair too early across templates",
+      "url": "https://github.com/coder-2011/snaptokens/issues/78",
+      "kind": "issue",
+      "status": "open"
+    },
+    {
+      "number": 79,
+      "title": "NFC normalization produces different IDs than HF 0.22.2 for newer compositions and combining classes",
+      "url": "https://github.com/coder-2011/snaptokens/issues/79",
+      "kind": "issue",
+      "status": "open"
+    },
+    {
+      "number": 80,
+      "title": "Core ByteLevel BPE: absent initials can yield a spurious whole token or an error (JSON and .st)",
+      "url": "https://github.com/coder-2011/snaptokens/issues/80",
+      "kind": "issue",
+      "status": "open"
+    },
+    {
+      "number": 81,
+      "title": "fix(python): preserve padded pair post-process metadata",
+      "url": "https://github.com/coder-2011/snaptokens/pull/81",
+      "kind": "pr",
+      "status": "open draft",
+      "head": "4b5eb88ce4f0f64670316a370c09286cdb66ac37",
+      "base": "392ce3bc7e480d5bcfa656002d2afa1050612ad1",
+      "merge": null
+    },
+    {
+      "number": 82,
+      "title": "Compare README chart with compiled HF Tokenizers 1.0.0rc5",
+      "url": "https://github.com/coder-2011/snaptokens/pull/82",
+      "kind": "pr",
+      "status": "merged",
+      "head": "145cd0fd615a31ce68df5a45de0e01affc7ff798",
+      "base": "392ce3bc7e480d5bcfa656002d2afa1050612ad1",
+      "merge": "f7ee2d32c8eb7afa67775950a44c4425fb8df044"
+    }
+  ]
+}

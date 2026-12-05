@@ -1,0 +1,60 @@
+{
+  "platform": "Intel Xeon 2.80 GHz x86_64 Linux; these studies are not cross-CPU confirmation",
+  "wave4_parent": "bfc6171032aae221f1acfd7c1103234ea200374b",
+  "csr": {
+    "cached_baseline_build_source": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+    "shared_src_tree": "bb9d6eafb4cb512d8552ab9504975a8795731fe2",
+    "candidate": "691c104a33ab616495b7209812995b1c351cebf1",
+    "parent_executable_sha256": "fb760c3f86e4d5fd4e743e849bc048dd76ef8ea1bf703043bceaa1fd99350864",
+    "candidate_executable_sha256": "61a19d20a75e995e1bb8657f8cf2af27507346baa5b267d36328748a0d70f5ec",
+    "capture_sha256": "d8fd13ef5f4991a58502b909e74866164cf0f687994d94733b9df00901c8393f",
+    "short_subset_sha256": "fccd75a689b5b4eae92a569cf4c657c19de40cf3921b40c95fc677438364fb6f",
+    "timed_integrated_processes": 32
+  },
+  "packed_minimum": {
+    "candidate_commit": null,
+    "timing_trials": 0,
+    "tests_run": 0
+  },
+  "ragged": {
+    "allocation_candidate": "677aad234a81506f03b3e933d9c84724a46db711",
+    "timed_parent": "392ce3bc7e480d5bcfa656002d2afa1050612ad1",
+    "timed_candidate": "9ca94d1b9d52e3065fb98a85e91d07eaeb143a46",
+    "identical_and_rebuilt_parent_sha256": "21ba39e5ce285aa2f1308681756d1e92f5bb1a2e72918376af418a491e520f68",
+    "candidate_sha256": "bb0aed48082cfc7a8212e09f0c9177bcd348eb48f73c88a08783363713b3f05c",
+    "timing_pairs_per_model": {
+      "same": 6,
+      "rebuild": 6,
+      "candidate_completed": 2,
+      "candidate_planned": 12
+    },
+    "post_timing_parity_completed": false
+  },
+  "startup": {
+    "current_fixture_commit": "392ce3bc7e480d5bcfa656002d2afa1050612ad1",
+    "fixture_rows": 50,
+    "probe_processes": 4,
+    "candidate": null
+  },
+  "snapshot": {
+    "instrumented_candidate": "4ae6b031901a6c38054f3b58e8c1394108c47c12",
+    "same_implementation_with_tests": "6c7522671d48cda290e5d4ec3f7b65d658efc527",
+    "initial_instrumented_parent_sha256": "590efa27438052d68e24efed4155fa70018d028fd7f42fa8975edafe35c9024d",
+    "initial_instrumented_candidate_sha256": "68d9e50b86a6a6f319ba8ee242e0dedde15e1d9110302946ac01129ae3822f43",
+    "initial_processes": 4,
+    "same_payload_suite_tests": 11,
+    "paired_processes": 48,
+    "paired_baseline_sha256": "a8c53b7b4a74c5599d03929c025aa364f1bf954a669fe06adc0af3d64144caef",
+    "pairs_per_model": {
+      "candidate_vs_baseline": 6,
+      "same_baseline": 2
+    },
+    "paired_candidate_sha256": "68d9e50b86a6a6f319ba8ee242e0dedde15e1d9110302946ac01129ae3822f43",
+    "invalid_RSS_rows": {
+      "model": "t5-base",
+      "count": 16,
+      "value_kib": 55780,
+      "reason": "inherited launcher high-water floor; no valid paired T5 RSS estimate"
+    }
+  }
+}

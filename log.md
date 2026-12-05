@@ -4918,3 +4918,35 @@ Smallest files: Scalar contraction helper and focused HF boundary tests.
 Mechanism evidence: On both pinned GPT-OSS and Phi-4-mini, `" I'ſ"` encodes as `[357,6,70067]` instead of `[3413,70067]` (HF 0.22.2).
 Acceptance rule: Exact reference boundaries at byte seams for all affected grammars, real reproducer IDs, no material performance/resource regression.
 Rejection rule: New split, ISA, or resource regression.
+
+## Wave 3 closeout and Wave 4 screens — 2026-12-05
+
+**What landed:** #76 at `392ce3bc` follows the #75 evidence merge (`bfc61710`).
+#74 then landed at `8b96b018` after the #82 chart update; it resolves #73,
+not the Unicode-property drift addressed by pending #72. Its independent
+Intel timings compare specific pre-merge builds, not the integrated tree.
+Its isolated decode-copy tests do not replace the Waves 1–2 matrices. #68 and
+#70 closed unmerged. The [follow-up index](autoresearch/results/st-20261205/README.md)
+links timing rows, oracle checks, the decision for each lane and the dated
+[GitHub inventory](autoresearch/results/st-20261205/refs.json).
+
+A build of merged `8b96b018` itself passed 9,776 row-level HF 0.22.2 checks
+over 14 models and the long-s sentinel
+([receipt](autoresearch/results/st-20261205/wave3/pr74/merged-main-parity.txt));
+it was not timed. The archive is frozen at 2026-12-05T00:27:41Z. Paths local to
+the measurement host are redacted in its files, and digests of the originals
+are kept beside the digests of the archived bytes.
+
+| Measured cost or hypothesis | Result / adverse case |
+|---|---|
+| Decode spans in padded storage | #76 kept the destination-capacity and token checks; latency varied by model and size. See the controls and adverse cells in the [Wave 3 closeout](autoresearch/results/st-20261205/wave3/README.md). |
+| Large adjacency rows / short-merge minimum | 558,947 CSR replay queries returned the expected rank/ID or miss. Scalar replay 1.076×, vector window 0.926×. Four held-out seeds in whole encode reached only 0.5–2.1% median novel gain: park scalar, reject window. Packed-min selector not run; no corresponding gain. |
+| Ragged row lengths | Gemma 32×512 B, four workers with specials: 67→35 allocation calls. Identical and independently rebuilt A/A intervals exceeded the predeclared width limit. Two already collected candidate pairs are unscored; no promotion. |
+| First-call cache / snapshot creation | First byte after JSON / `.st` load used 2.27 / 2.63 ms process CPU in a GPT-2 probe. Removing seeds does not restore missing-initial semantics (#80). In a separate 48-process snapshot-creation screen, median paired peak RSS decreased 10,976 KiB on Qwen but only 44 KiB on Gemma. All T5 RSS observations inherited the launcher high-water floor and are unusable for that comparison. Eleven fixture tests passed. This did not clear the declared multi-BPE resource gate. |
+| Decoder streaming / output reservation | Bounded ByteLevel tail validation removed pathological rescans but lost 12–15% on ordinary Unicode, across all 16 paired runs. Reject. A separate strided reservation simulation reduced reallocations on wiki rows but inflated maximum reservation 10.9× on a valid periodic mix: stop before code. |
+| Force two partitions on eligible 64 KiB ByteLevel documents | Three-model, two-worker novel geometric mean 1.366×, but worst first-call candidate/serial latency 1.667× and worst no-anchor throughput 0.590×. Worker cache RSS rose. Reject: a novel-only aggregate hides the controls. Separate 4 KiB vacancy replay is simulation, not an end-to-end gain. |
+| Normalization / pair processing | T5 whole-input charsmap gate applied to 1/10 authored rows and 0/4 wiki windows. Reject it. The NFC counterexample (#79), padded mask loss (#77) and early pair merge in a processor chain (#78) are correctness defects, not performance gains. |
+
+See the [mechanism screens](autoresearch/results/st-20261205/mechanisms/README.md)
+and [remaining lanes](autoresearch/results/st-20261205/frontiers/README.md) for
+exact workload sizes, tested commits, controls, pending gates and follow-ups.

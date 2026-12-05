@@ -1,0 +1,20 @@
+{"ext": "<baseline-site>/snaptokens/_native.abi3.so", "sha256": "9bec8f4773fe4b98fabb8f98b6aa85c013c0c75d4cd81c895d2fc67bf4345ebd"}
+{"n": 8, "padded": false, "alloc_calls": 5.0, "alloc_bytes": 304.0, "ns_per_call_median": 558.97, "all_samples": [863.12, 677.75, 558.97, 556.74, 555.57, 555.5, 609.57], "maxrss_kib_process_highwater": 27056}
+{"n": 128, "padded": false, "alloc_calls": 5.0, "alloc_bytes": 4144.0, "ns_per_call_median": 817.34, "all_samples": [829.04, 770.46, 769.77, 817.34, 770.81, 1084.44, 849.3], "maxrss_kib_process_highwater": 27056}
+{"n": 128, "padded": true, "alloc_calls": 5.0, "alloc_bytes": 8240.0, "ns_per_call_median": 789.57, "all_samples": [874.46, 850.01, 876.24, 783.19, 785.66, 785.51, 789.57], "maxrss_kib_process_highwater": 27056}
+{"n": 4096, "padded": true, "alloc_calls": 5.0, "alloc_bytes": 262192.0, "ns_per_call_median": 9732.93, "all_samples": [10173.25, 9856.57, 9732.08, 9836.66, 9619.13, 9732.93, 9724.8], "maxrss_kib_process_highwater": 27056}
+{"ext": "<candidate-site>/snaptokens/_native.abi3.so", "sha256": "d0d29ebf7f325b27060982442ec8e138627f8f537d4fc6356b0a91e578274b25"}
+{"n": 8, "padded": false, "alloc_calls": 20.0, "alloc_bytes": 1080.0, "ns_per_call_median": 1337.0, "all_samples": [1337.0, 1781.98, 1461.58, 1292.42, 1292.03, 1354.83, 1291.52], "maxrss_kib_process_highwater": 29852}
+{"n": 128, "padded": false, "alloc_calls": 20.0, "alloc_bytes": 15480.0, "ns_per_call_median": 2557.2, "all_samples": [2479.55, 2657.26, 2553.86, 2637.15, 2520.62, 2557.2, 2591.35], "maxrss_kib_process_highwater": 29852}
+{"n": 128, "padded": true, "alloc_calls": 20.0, "alloc_bytes": 30840.0, "ns_per_call_median": 3690.0, "all_samples": [3690.0, 4126.97, 3643.47, 4079.02, 3588.06, 3681.84, 3729.94], "maxrss_kib_process_highwater": 29852}
+{"n": 4096, "padded": true, "alloc_calls": 20.0, "alloc_bytes": 983160.0, "ns_per_call_median": 82623.67, "all_samples": [82623.67, 81681.5, 81742.08, 81082.85, 83512.4, 84185.0, 83778.23], "maxrss_kib_process_highwater": 29852}
+{"ext": "<candidate-site>/snaptokens/_native.abi3.so", "sha256": "d0d29ebf7f325b27060982442ec8e138627f8f537d4fc6356b0a91e578274b25"}
+{"n": 8, "padded": false, "alloc_calls": 20.0, "alloc_bytes": 1080.0, "ns_per_call_median": 1295.96, "all_samples": [1953.27, 1304.85, 1294.86, 1295.96, 1321.48, 1295.46, 1294.1], "maxrss_kib_process_highwater": 29680}
+{"n": 128, "padded": false, "alloc_calls": 20.0, "alloc_bytes": 15480.0, "ns_per_call_median": 2560.48, "all_samples": [2636.11, 2533.08, 2695.97, 2516.08, 2560.48, 2517.4, 2640.51], "maxrss_kib_process_highwater": 29680}
+{"n": 128, "padded": true, "alloc_calls": 20.0, "alloc_bytes": 30840.0, "ns_per_call_median": 3808.65, "all_samples": [4391.94, 3731.91, 3808.65, 4075.47, 3742.14, 3878.49, 3705.16], "maxrss_kib_process_highwater": 29680}
+{"n": 4096, "padded": true, "alloc_calls": 20.0, "alloc_bytes": 983160.0, "ns_per_call_median": 88122.6, "all_samples": [88122.6, 124645.22, 92221.64, 82383.95, 83141.11, 91581.31, 82891.74], "maxrss_kib_process_highwater": 29680}
+{"ext": "<baseline-site>/snaptokens/_native.abi3.so", "sha256": "9bec8f4773fe4b98fabb8f98b6aa85c013c0c75d4cd81c895d2fc67bf4345ebd"}
+{"n": 8, "padded": false, "alloc_calls": 5.0, "alloc_bytes": 304.0, "ns_per_call_median": 572.68, "all_samples": [602.64, 572.68, 567.43, 582.17, 592.5, 564.35, 565.66], "maxrss_kib_process_highwater": 27180}
+{"n": 128, "padded": false, "alloc_calls": 5.0, "alloc_bytes": 4144.0, "ns_per_call_median": 785.25, "all_samples": [791.58, 1192.77, 790.19, 783.82, 782.56, 784.95, 785.25], "maxrss_kib_process_highwater": 27180}
+{"n": 128, "padded": true, "alloc_calls": 5.0, "alloc_bytes": 8240.0, "ns_per_call_median": 860.71, "all_samples": [826.28, 823.69, 822.27, 939.49, 901.0, 862.6, 860.71], "maxrss_kib_process_highwater": 27180}
+{"n": 4096, "padded": true, "alloc_calls": 5.0, "alloc_bytes": 262192.0, "ns_per_call_median": 9607.4, "all_samples": [9803.78, 9661.29, 9625.81, 9531.18, 9607.4, 9572.59, 9572.75], "maxrss_kib_process_highwater": 27180}

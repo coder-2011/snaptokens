@@ -1,0 +1,12 @@
+test st::tests::consumer_rejection_preserves_cache_and_retries_only_with_source ... ok
+test st::tests::duplicate_json_merges_round_trip ... ok
+test st::tests::header_errors_preserve_validation_order ... ok
+test st::tests::malformed_pipeline_precedes_native_table_validation ... ok
+test st::tests::native_sentencepiece_paths_fail_explicitly ... ok
+test st::tests::rebuilds_invalid_sidecars_and_handles_concurrent_creation ... ok
+test st::tests::round_trip_preserves_pipeline_and_direct_loads ... ok
+test st::tests::snapshot_wire_bytes_are_stable ... ok
+test st::tests::streamed_writer_handles_partial_writes_and_failed_replacement ... ok
+test st::tests::unigram_snapshot_preserves_pipeline_scores_and_fallback ... ok
+test st::tests::validates_pipeline_before_publishing_or_accepting_cache ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 197 filtered out; finished in 0.08s

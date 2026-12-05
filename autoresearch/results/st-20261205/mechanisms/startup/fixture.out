@@ -1,0 +1,8 @@
+ignore False st_bytes 10665
+'a' HF0.22.2 / json / st: [[0], [0], [0]]
+'ab' HF0.22.2 / json / st: [[0], [1], [1]]
+'b' HF0.22.2 / json / st: [[], 'ValueError: model error: byte 0x62 has no token in vocabulary', 'ValueError: model error: byte 0x62 has no token in vocabulary']
+ignore True st_bytes 10665
+'a' HF0.22.2 / json / st: [[0], [0], [0]]
+'ab' HF0.22.2 / json / st: [[1], [1], [1]]
+'b' HF0.22.2 / json / st: [[], 'ValueError: model error: byte 0x62 has no token in vocabulary', 'ValueError: model error: byte 0x62 has no token in vocabulary']

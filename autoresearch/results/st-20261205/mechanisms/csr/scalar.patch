@@ -1,0 +1,90 @@
+diff --git a/src/models/bpe.rs b/src/models/bpe.rs
+index 6173011e..f1c23446 100644
+--- a/src/models/bpe.rs
++++ b/src/models/bpe.rs
+@@ -1711,3 +1711,3 @@ struct MergeAdjacency {
+-    // Sorted `neighbor << 32 | rank` keys keep payload reads out of unsuccessful probes.
+-    keys: UncheckedVec<u64>,
+-    new_ids: UncheckedVec<u32>,
++    // Search neighbor IDs alone; read the packed rank and ID only on a hit.
++    keys: UncheckedVec<u32>,
++    payloads: UncheckedVec<u64>,
+@@ -1731 +1731 @@ impl MergeAdjacency {
+-        let mut rows = vec![(0u64, 0u32); running as usize];
++        let mut rows = vec![(0u32, 0u64); running as usize];
+@@ -1735 +1735 @@ impl MergeAdjacency {
+-            rows[idx] = ((right as u64) << 32 | rank as u64, merged_id);
++            rows[idx] = (right, pack_pair(rank, merged_id));
+@@ -1745 +1745 @@ impl MergeAdjacency {
+-        let (keys, new_ids): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
++        let (keys, payloads): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+@@ -1749 +1749 @@ impl MergeAdjacency {
+-            new_ids: new_ids.into(),
++            payloads: payloads.into(),
+@@ -1758,2 +1758 @@ impl MergeAdjacency {
+-        let target = (right as u64) << 32;
+-        let idx = keys.partition_point(|&key| key < target);
++        let idx = keys.partition_point(|&key| key < right);
+@@ -1761,3 +1760,3 @@ impl MergeAdjacency {
+-            Some(&key) if (key >> 32) as u32 == right => {
+-                let new_id = unsafe { *self.new_ids.get_unchecked(start + idx) };
+-                Some((key as u32, new_id))
++            Some(&key) if key == right => {
++                let payload = unsafe { *self.payloads.get_unchecked(start + idx) };
++                Some(((payload >> 32) as u32, payload as u32))
+@@ -3340,0 +3340,17 @@ mod tests {
++    #[test]
++    fn adjacency_payloads_follow_sorted_neighbors() {
++        let mut parsed = ParsedMergeMap::new();
++        for key in (0..192).rev().step_by(3) {
++            parsed.insert((2, key), (u32::MAX - 1 - key, 191 - key));
++        }
++        let adjacency = MergeAdjacency::from_parsed(&parsed, 192);
++        for left in [0, 2, 191] {
++            for right in 0..=192 {
++                assert_eq!(
++                    adjacency.get(left, right),
++                    parsed.get(&(left, right)).copied()
++                );
++            }
++        }
++    }
++
+diff --git a/src/models/bpe/snapshot.rs b/src/models/bpe/snapshot.rs
+index 4154c17f..14e79d08 100644
+--- a/src/models/bpe/snapshot.rs
++++ b/src/models/bpe/snapshot.rs
+@@ -6 +6,2 @@ use super::{
+-    RankedMergeMap, Result, TokenId, VocabLookup, initial_token_byte_map, next_bpe_id, pair_slot,
++    RankedMergeMap, Result, TokenId, VocabLookup, initial_token_byte_map, next_bpe_id, pack_pair,
++    pair_slot,
+@@ -91,0 +93,7 @@ impl NativeBpeTables {
++        let (merge_adj_keys, merge_adj_new_ids) = model
++            .merge_adj
++            .keys
++            .iter()
++            .zip(model.merge_adj.payloads.iter())
++            .map(|(&right, &payload)| (pack_pair(right, (payload >> 32) as u32), payload as u32))
++            .unzip();
+@@ -107,2 +115,2 @@ impl NativeBpeTables {
+-            merge_adj_keys: model.merge_adj.keys.to_vec(),
+-            merge_adj_new_ids: model.merge_adj.new_ids.to_vec(),
++            merge_adj_keys,
++            merge_adj_new_ids,
+@@ -136,2 +144,2 @@ impl NativeBpeTables {
+-            merge_adj_keys,
+-            merge_adj_new_ids,
++            mut merge_adj_keys,
++            mut merge_adj_new_ids,
+@@ -263,0 +272,6 @@ impl NativeBpeTables {
++        // Preserve the wire format and reuse both validated vectors in place.
++        for (packed, id) in merge_adj_keys.iter_mut().zip(&mut merge_adj_new_ids) {
++            let right = (*packed >> 32) as u32;
++            *packed = pack_pair(*packed as u32, *id);
++            *id = right;
++        }
+@@ -341,2 +355,2 @@ impl NativeBpeTables {
+-                keys: merge_adj_keys.into(),
+-                new_ids: merge_adj_new_ids.into(),
++                keys: merge_adj_new_ids.into(),
++                payloads: merge_adj_keys.into(),

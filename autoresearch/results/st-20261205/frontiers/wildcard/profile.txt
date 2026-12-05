@@ -1,0 +1,14 @@
+=== PROFILE: gpt-2:decode_4k (26266 iters, 0.02 ms/iter, 2.0 allocs/iter, 21.0 KiB/iter, 576 samples) ===
+    0.2%  (   1)  <snaptokens::decoders::compiled::CompiledDecoder>::reserve_rest
+=== PROFILE: qwen-3:decode_4k (28626 iters, 0.02 ms/iter, 2.0 allocs/iter, 31.8 KiB/iter, 571 samples) ===
+    0.4%  (   2)  <snaptokens::decoders::compiled::CompiledDecoder>::reserve_rest
+=== PROFILE: deepseek-v3-2:decode_4k (36154 iters, 0.02 ms/iter, 2.0 allocs/iter, 33.1 KiB/iter, 570 samples) ===
+    0.2%  (   1)  <snaptokens::decoders::compiled::CompiledDecoder>::reserve_rest
+=== PROFILE: gpt-oss:decode_4k (37052 iters, 0.02 ms/iter, 2.0 allocs/iter, 34.7 KiB/iter, 567 samples) ===
+    0.9%  (   5)  <snaptokens::decoders::compiled::CompiledDecoder>::reserve_rest
+=== PROFILE: gemma-3:decode_4k (33367 iters, 0.02 ms/iter, 2.0 allocs/iter, 28.3 KiB/iter, 572 samples) ===
+    3.3%  (  19)  <core::slice::iter::Iter<u32> as core::iter::traits::iterator::Iterator>::fold::<usize, core::iter::adapters::filter_map::filter_map_fold<&u32, (usize, u32), usize, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#0}, core::iter::adapters::filter::filter_fold<(usize, u32), usize, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#1}, core::iter::adapters::map::map_fold<(usize, u32), usize, usize, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#2}, <usize as core::iter::traits::accum::Sum>::sum<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<u32>, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#0}>, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#1}>, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#2}>>::{closure#0}>::{closure#0}>::{closure#0}>::{closure#0}>
+    0.2%  (   1)  <snaptokens::decoders::compiled::CompiledDecoder>::reserve_rest
+=== PROFILE: t5-base:decode_4k (36398 iters, 0.02 ms/iter, 2.0 allocs/iter, 17.5 KiB/iter, 581 samples) ===
+    1.7%  (  10)  core::iter::adapters::filter::filter_fold::<(usize, u32), usize, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#1}, core::iter::adapters::map::map_fold<(usize, u32), usize, usize, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#2}, <usize as core::iter::traits::accum::Sum>::sum<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<u32>, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#0}>, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#1}>, <snaptokens::decoders::compiled::CompiledDecoder>::table_len::{closure#2}>>::{closure#0}>::{closure#0}>::{closure#0}
+    0.2%  (   1)  <snaptokens::decoders::compiled::CompiledDecoder>::reserve_rest
