@@ -731,6 +731,8 @@ impl PyPostProcessor {
 
 #[derive(Serialize)]
 struct TokenizerState {
+    // Never replaced: a `DecodeStream` keeps decoding from the table it shares
+    // with this tokenizer for as long as it is passed the same Python object.
     #[serde(skip)]
     inner: snaptokens::Tokenizer,
     truncation: Option<TruncationParams>,
@@ -1697,10 +1699,21 @@ impl PyDecodeStream {
                 }
             },
         };
-        let state = Self::resolve(&mut self.source, &mut self.fast, tokenizer)?.read();
         // Completed text becomes a Python string straight from the stream's bytes.
+        let emit = move |text: &str| PyString::new(py, text);
+        // A repeated tokenizer object still holds the tokenizer the stream
+        // shares its decode table with, so the step takes no lock.
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|source| source.as_ptr() == tokenizer.as_ptr())
+            && let Some(text) = self.inner.step_cached_with(new_ids, emit)
+        {
+            return Ok(text);
+        }
+        let state = Self::resolve(&mut self.source, &mut self.fast, tokenizer)?.read();
         self.inner
-            .step_with(&state.inner, new_ids, |text| PyString::new(py, text))
+            .step_with(&state.inner, new_ids, emit)
             .map_err(PyValueError::new_err)
     }
 }

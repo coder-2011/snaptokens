@@ -43,7 +43,7 @@ use std::{
     borrow::Cow,
     path::Path,
     sync::{
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -174,7 +174,8 @@ pub struct Tokenizer {
     decoder: Option<Decoder>,
     needs_vocab_splitting: bool,
     // Built on the first decode, so loading and encode-only use pay nothing.
-    compiled_decoder: OnceLock<Option<CompiledDecoder>>,
+    // Shared with decode streams, which keep stepping without borrowing the tokenizer.
+    compiled_decoder: OnceLock<Option<Arc<CompiledDecoder>>>,
     // Kept after the compiled decoder so this stream-only key stays off its hot path.
     decode_identity: u64,
 }
@@ -736,12 +737,13 @@ impl Tokenizer {
 
     #[cold]
     #[inline(never)]
-    fn compile_decoder(&self) -> Option<CompiledDecoder> {
+    fn compile_decoder(&self) -> Option<Arc<CompiledDecoder>> {
         CompiledDecoder::compile(
             self.decoder.as_ref()?,
             self.added_tokens.as_ref(),
             &self.model,
         )
+        .map(Arc::new)
     }
 
     #[inline]
@@ -749,7 +751,7 @@ impl Tokenizer {
         self.decode_identity
     }
 
-    fn compiled_byte_level(&self) -> Option<&CompiledDecoder> {
+    fn compiled_byte_level(&self) -> Option<&Arc<CompiledDecoder>> {
         self.compiled_decoder
             .get_or_init(|| self.compile_decoder())
             .as_ref()

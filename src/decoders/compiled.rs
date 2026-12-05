@@ -242,6 +242,23 @@ impl CompiledDecoder {
         self.decode_concat(ids, skip_mask, &lookup, out);
     }
 
+    /// Appends the raw bytes of `ids` when the table holds every one of them, so
+    /// no tokenizer is needed; otherwise appends nothing and returns `false`.
+    #[inline]
+    pub(crate) fn append_tabled_byte_level_ids(
+        &self,
+        ids: &[u32],
+        skip_special: bool,
+        out: &mut Vec<u8>,
+    ) -> bool {
+        if !ids.iter().all(|&id| self.span(id).is_some()) {
+            return false;
+        }
+        let skip_mask = ABSENT | if skip_special { SPECIAL } else { 0 };
+        self.decode_concat(ids, skip_mask, &|_| None, out);
+        true
+    }
+
     /// Reads only the trailing arena bytes required to inspect a final UTF-8 scalar.
     pub(crate) fn byte_level_suffix<'a>(
         &self,

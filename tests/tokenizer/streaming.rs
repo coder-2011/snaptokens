@@ -130,6 +130,9 @@ fn byte_level_stream_matches_hugging_face_per_step() {
                 &[11, 12, u32::MAX],
             ] {
                 let mut stream = DecodeStream::new(prompt.to_vec(), skip);
+                // Steps without the tokenizer whenever the shared table allows it.
+                let mut cached = DecodeStream::new(prompt.to_vec(), skip);
+                let mut started = false;
                 let (mut ids, mut prefix, mut index) = (prompt.to_vec(), String::new(), 0);
                 for chunk in [
                     &[][..],
@@ -165,6 +168,21 @@ fn byte_level_stream_matches_hugging_face_per_step() {
                         actual, expected,
                         "prompt={prompt:?}, chunk={chunk:?}, skip={skip}"
                     );
+                    let from_table = cached.step_cached_with(chunk, str::to_owned);
+                    // Only the first step and IDs outside the table need the tokenizer.
+                    assert_eq!(
+                        from_table.is_some(),
+                        started && !chunk.contains(&u32::MAX),
+                        "prompt={prompt:?}, chunk={chunk:?}, skip={skip}"
+                    );
+                    let actual = from_table.unwrap_or_else(|| {
+                        cached.step_with(&tokenizer, chunk, str::to_owned).unwrap()
+                    });
+                    assert_eq!(
+                        actual, expected,
+                        "cached prompt={prompt:?}, chunk={chunk:?}, skip={skip}"
+                    );
+                    started = true;
                 }
             }
         }
@@ -221,4 +239,23 @@ fn switching_tokenizers_preserves_overlap_and_invalid_prefix_errors() {
         stream.step_slice(&no_decoder, &[0, 1]).unwrap().as_deref(),
         Some("zb")
     );
+    // A stream without a ByteLevel table always needs its tokenizer.
+    assert!(stream.step_cached_with(&[0], str::to_owned).is_none());
+    let byte_level = Tokenizer::from_json(original).unwrap();
+    let mut stream = DecodeStream::new(vec![], false);
+    assert!(stream.step_cached_with(&[0], str::to_owned).is_none());
+    assert_eq!(
+        stream.step_one(&byte_level, 0).unwrap().as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        stream.step_cached_with(&[1], str::to_owned),
+        Some(Some("b".to_owned()))
+    );
+    // Switching tokenizers drops the shared table with the ByteLevel state.
+    assert_eq!(
+        stream.step_one(&no_decoder, 1).unwrap().as_deref(),
+        Some("b")
+    );
+    assert!(stream.step_cached_with(&[0], str::to_owned).is_none());
 }
