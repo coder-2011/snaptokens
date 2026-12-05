@@ -1,0 +1,176 @@
+diff --git a/log.md b/log.md
+index 5d4651fc..1d489f87 100644
+--- a/log.md
++++ b/log.md
+@@ -2,0 +3,12 @@
++### Wave 4: bounded two-part ByteLevel timing (test-only)
++
++Parent SHA: `9a1b59410c3d4cf68e2a5fe2a303c34af433c311` (runtime unchanged from `bfc61710`).
++Hypothesis: guard-only fan-out of one natural 64 KiB document can beat public serial `encode` without increasing resident memory materially. Use the current parallel TLS cache so setup/memory costs remain visible.
++Measured hot cost: the earlier competitor audit verifies the source's 64 vs 128 KiB scheduling gap and 20 HF Rust 0.22.2 parity cases, not a scheduler timing. This experiment measures public calls on both arms.
++Invariant: only the already-proved forced-cut route; no eligible ASCII seam means existing serial fallback. The public call still handles configured postprocessing.
++Representation: cfg(test)-only environment switch in the 64 KiB public encode path; no runtime production feature, threshold, cache, or scheduler change.
++Expected winning strata: warm and novel natural GPT-2, GPT-OSS, Qwen-3 64 KiB with an exact seam, two physical cores. Adverse: first-ever cache setup, one-worker two-part control, no-anchor fallback, and RSS.
++Files: `src/models/bpe/encode.rs` and log. Driver source and raw evidence external to repository.
++Mechanism evidence: two rounds with opposite orders, fresh process per (model, arm, workers), 1/2 workers on CPU IDs 0,1 when physical topology is distinct. Time first 64 KiB call, 48 repeats on a distinct 64 KiB warm input, 32 distinct novel windows, then 32 no-anchor calls. Output allocation and drop timed; verify complete HF 0.22.2 IDs after timings. Sample process RSS before and after each phase and peak RSS.
++Acceptance: two-worker novel geomean >=1.10x and no model median <1.03x across both orders, first-call median <=1.10x serial latency, warm and no-anchor fallback no >5% median loss, terminal RSS and peak RSS each within +5% and +4 MiB on every model. One-worker forced is an intentionally costed diagnostic; production would not force it. Any missing seams, parity mismatch, uncontrolled timing or memory breach means no production recommendation. This is not a portable matrix or competitor benchmark.
++
+diff --git a/src/models/bpe/encode.rs b/src/models/bpe/encode.rs
+index 33488e9f..dbb0c5ef 100644
+--- a/src/models/bpe/encode.rs
++++ b/src/models/bpe/encode.rs
+@@ -34,0 +35,10 @@ impl Tokenizer {
++        #[cfg(test)]
++        if input.len() == 64 * 1024 {
++            static FORCED_TWO_PART: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++            if *FORCED_TWO_PART.get_or_init(|| {
++                std::env::var_os("SNAPTOKENS_DIAG_ARM").is_some_and(|arm| arm == "forced")
++            }) && let Some(ids) = self.diagnostic_force_two_parts(fused_byte_level, input)?
++            {
++                return Ok(Some(ids));
++            }
++        }
+@@ -62,0 +73,34 @@ impl Tokenizer {
++    #[cfg(test)]
++    fn diagnostic_force_two_parts(
++        &self,
++        (bpe, splits, byte_level): (&Bpe, Option<FusedSplits<'_>>, &ByteLevel),
++        input: &str,
++    ) -> Result<Option<Vec<u32>>, Error> {
++        let noop_norm = is_noop_normalizer(self.normalizer.as_ref());
++        let worker_nfc = matches!(&self.normalizer, Some(Normalizer::Nfc(_)))
++            && !self
++                .added_tokens
++                .as_ref()
++                .is_some_and(AddedTokens::has_normalized);
++        if !match splits {
++            Some(splits) => splits.can_partition() && (noop_norm || worker_nfc),
++            None => self.normalizer.is_none() && byte_level.use_regex(),
++        } {
++            return Ok(None);
++        }
++        let Some(ranges) = forced_piece_end_ranges_with(input, 2, |cut| {
++            self.is_safe_forced_cut(input, cut, true, splits.is_none() || noop_norm)
++        }) else {
++            return Ok(None);
++        };
++        encode_partitions(bpe, input, ranges, &[], &[], |part, stream| {
++            if let Some(splits) = splits {
++                self.stream_fused_split(part, splits, stream)
++            } else {
++                self.stream_fused_byte_level(part, byte_level, stream);
++                Ok(())
++            }
++        })
++        .map(Some)
++    }
++
+@@ -1154,0 +1199,108 @@ mod tests {
++    #[test]
++    #[ignore = "local timing diagnostic; run one model, arm and worker count per process"]
++    fn two_part_public_encode_timing() {
++        use super::forced_piece_end_ranges_with;
++        use std::{
++            fs,
++            io::{Read, Seek, SeekFrom},
++            path::PathBuf,
++            time::Instant,
++        };
++
++        const LEN: usize = 64 * 1024;
++        let root = PathBuf::from(std::env::var_os("SNAPTOKENS_BENCH_INPUTS").unwrap());
++        let name = std::env::var("SNAPTOKENS_DIAG_MODEL").unwrap();
++        let arm = std::env::var("SNAPTOKENS_DIAG_ARM").unwrap();
++        let workers: usize = std::env::var("RAYON_NUM_THREADS").unwrap().parse().unwrap();
++        let path = root.join(format!("tokenizers/{name}.json"));
++        let mut source = fs::File::open(root.join("corpora/enwik8.txt")).unwrap();
++        let mut docs = Vec::new();
++        for offset in [50_000_000, 51_000_000]
++            .into_iter()
++            .chain((0..32).map(|i| 1_000_000 + i * LEN as u64))
++        {
++            source.seek(SeekFrom::Start(offset)).unwrap();
++            let mut raw = vec![0; LEN];
++            source.read_exact(&mut raw).unwrap();
++            let start = raw.iter().position(|b| b & 0xc0 != 0x80).unwrap();
++            let rest = &raw[start..];
++            let valid = match std::str::from_utf8(rest) {
++                Ok(s) => s,
++                Err(e) if e.error_len().is_none() => {
++                    std::str::from_utf8(&rest[..e.valid_up_to()]).unwrap()
++                }
++                Err(e) => panic!("invalid UTF-8 in corpus interior: {e}"),
++            };
++            let mut text = valid.to_owned();
++            text.extend(std::iter::repeat_n(' ', LEN - text.len()));
++            docs.push(text);
++        }
++        let no_anchor = "x".repeat(LEN);
++        let tok = Tokenizer::load_file(&path).unwrap();
++        let (_, splits, _) = tok.fused_byte_level().unwrap();
++        let noop_norm = super::is_noop_normalizer(tok.normalizer.as_ref());
++        let cuts: Vec<_> = docs
++            .iter()
++            .map(|s| {
++                forced_piece_end_ranges_with(s, 2, |i| {
++                    tok.is_safe_forced_cut(s, i, true, splits.is_none() || noop_norm)
++                })
++                .expect("natural fixture has guarded seam")[0]
++                    .end
++            })
++            .collect();
++        assert!(forced_piece_end_ranges_with(&no_anchor, 2, |_| true).is_none());
++        assert_eq!(rayon::current_num_threads(), workers);
++        // Ensure the global pool is initialized, with no tokenizer cache priming.
++        rayon::broadcast(|_| ());
++        let measure = |phase: &str, items: &[&str]| {
++            let start = Instant::now();
++            for &s in items {
++                let ids = tok.encode(std::hint::black_box(s), false).unwrap();
++                drop(std::hint::black_box(ids));
++            }
++            let ns = start.elapsed().as_nanos();
++            let status = fs::read_to_string("/proc/self/status").unwrap();
++            let stat = |key| {
++                status
++                    .lines()
++                    .find_map(|l| l.strip_prefix(key))
++                    .unwrap()
++                    .split_whitespace()
++                    .next()
++                    .unwrap()
++                    .parse::<usize>()
++                    .unwrap()
++            };
++            eprintln!(
++                "DIAG {name} {arm} {workers} {phase} {} {ns} {} {}",
++                items.len(),
++                stat("VmRSS:"),
++                stat("VmHWM:")
++            );
++        };
++        measure("before", &[]);
++        measure("first", &[&docs[0]]);
++        let warm = docs[1].as_str();
++        drop(tok.encode(warm, false).unwrap());
++        measure("warm", &[warm; 48]);
++        measure(
++            "novel",
++            &docs[2..].iter().map(String::as_str).collect::<Vec<_>>(),
++        );
++        measure("noanchor", &[no_anchor.as_str(); 32]);
++        let oracle = tokenizers::Tokenizer::from_file(path).unwrap();
++        for text in docs.iter().chain(std::iter::once(&no_anchor)) {
++            assert_eq!(
++                tok.encode(text, false).unwrap(),
++                oracle.encode(text.as_str(), false).unwrap().get_ids()
++            );
++        }
++        eprintln!(
++            "PARITY {name} {arm} {workers} {} {} {}",
++            docs.len() + 1,
++            cuts.iter().min().unwrap(),
++            cuts.iter().max().unwrap()
++        );
++    }
++

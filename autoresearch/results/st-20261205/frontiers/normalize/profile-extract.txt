@@ -1,0 +1,19 @@
+=== PROFILE: qwen-3:encode_4k_scalar (55760 iters, 0.01 ms/iter, 1.0 allocs/iter, 8.1 KiB/iter, 555 samples) ===
+   46.5%  ( 258)  snaptokens::models::bpe::direct_cache_index
+   22.9%  ( 127)  <snaptokens::models::bpe::FlatCache>::direct_packed_value_at
+   16.4%  (  91)  snaptokens::pre_tokenizers::scanner::mask_scanner::qwen_masks::<false, false>
+    5.0%  (  28)  <snaptokens::models::bpe::EncodeStream>::flush
+    4.3%  (  24)  snaptokens::pre_tokenizers::scanner::mask_scanner::ascii_masks_avx512::<false>
+    2.5%  (  14)  snaptokens::pre_tokenizers::scanner::mask_scanner::avx512_scanner_available
+    0.5%  (   3)  <core::core_arch::x86::__m256i as memchr::vector::Vector>::or
+    0.5%  (   3)  snaptokens::normalizers::nfc::find_byte_ge_cc_avx512
+    0.4%  (   2)  <hashbrown::map::HashMap<alloc::boxed::Box<str>, (u32, u16), core::hash::BuildHasherDefault<snaptokens::models::bpe::FxStrHasher>>>::get::<str>
+    0.4%  (   2)  <snaptokens::models::bpe::Bpe>::append_scanned_ids::<<snaptokens::Tokenizer>::encode_fused_split_into::{closure#2}>
+=== PROFILE: t5-base:encode_4k_scalar (3753 iters, 0.16 ms/iter, 24.0 allocs/iter, 74.4 KiB/iter, 562 samples) ===
+   71.5%  ( 402)  <snaptokens::models::unigram::Unigram>::tokenize_matches_into::<daachorse::bytewise::iter::FindOverlappingIterator<daachorse::bytewise::iter::U8SliceIterator<&[u8]>, u32>>
+    8.2%  (  46)  <snaptokens::pre_tokenizers::WhitespaceSplit>::for_each_word::<(), <snaptokens::pre_tokenizers::metaspace::Metaspace>::pre_tokenize_after_whitespace::{closure#0}>
+    6.6%  (  37)  <snaptokens::pre_tokenizers::metaspace::Metaspace>::for_each_marker_range::<(), <snaptokens::pre_tokenizers::metaspace::Metaspace>::append_split_ranges::{closure#0}>
+    6.2%  (  35)  <snaptokens::pre_tokenizers::metaspace::Metaspace>::append_whitespace_free
+    3.4%  (  19)  <core::slice::iter::Iter<u8> as core::iter::traits::iterator::Iterator>::any::<snaptokens::normalizers::precompiled::first_non_printable_ascii::{closure#0}>
+    2.3%  (  13)  <snaptokens::models::unigram::Unigram>::emit_path_ids
+    1.8%  (  10)  <snaptokens::models::unigram::Unigram>::append_split_viterbi_ids

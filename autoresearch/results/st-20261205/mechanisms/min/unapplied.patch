@@ -1,0 +1,62 @@
+diff --git a/src/models/bpe.rs b/src/models/bpe.rs
+index 6173011e..ce1afe6d 100644
+--- a/src/models/bpe.rs
++++ b/src/models/bpe.rs
+@@ -2710 +2710,2 @@ impl Bpe {
+-        let mut ranks = [u32::MAX; CAPACITY];
++        // Packed keys order by rank (or rank-equivalent merged ID), then leftmost position.
++        let mut keys = [u64::MAX; CAPACITY];
+@@ -2728,5 +2729,5 @@ impl Bpe {
+-                ranks[i - 1] = if RANKED && pair.0 != u32::MAX {
+-                    pair.1
+-                } else {
+-                    pair.0
+-                };
++                // Preserve the existing raw short path's treatment of the maximum rank.
++                if pair.0 != u32::MAX {
++                    let priority = if RANKED { pair.1 } else { pair.0 };
++                    keys[i - 1] = (priority as u64) << 32 | (i - 1) as u64;
++                }
+@@ -2740,9 +2741,2 @@ impl Bpe {
+-            let mut best_rank = u32::MAX;
+-            let mut best = 0;
+-            for (i, &rank) in ranks[..n - 1].iter().enumerate() {
+-                if rank < best_rank {
+-                    best_rank = rank;
+-                    best = i;
+-                }
+-            }
+-            if best_rank == u32::MAX {
++            let best_key = keys[..n - 1].iter().copied().min().unwrap();
++            if best_key == u64::MAX {
+@@ -2750,0 +2745,2 @@ impl Bpe {
++            let best = best_key as u32 as usize;
++            let best_rank = (best_key >> 32) as u32;
+@@ -2756 +2752 @@ impl Bpe {
+-            ranks[dead] = u32::MAX;
++            keys[dead] = u64::MAX;
+@@ -2763 +2759,6 @@ impl Bpe {
+-                    ranks[best] = if RANKED { id } else { rank };
++                    let priority = if RANKED { id } else { rank };
++                    keys[best] = if priority != u32::MAX {
++                        (priority as u64) << 32 | best as u64
++                    } else {
++                        u64::MAX
++                    };
+@@ -2768 +2769 @@ impl Bpe {
+-                    ranks[best] = u32::MAX;
++                    keys[best] = u64::MAX;
+@@ -2771 +2772 @@ impl Bpe {
+-                ranks[best] = u32::MAX;
++                keys[best] = u64::MAX;
+@@ -2779 +2780,6 @@ impl Bpe {
+-                    ranks[left] = if RANKED { id } else { rank };
++                    let priority = if RANKED { id } else { rank };
++                    keys[left] = if priority != u32::MAX {
++                        (priority as u64) << 32 | left as u64
++                    } else {
++                        u64::MAX
++                    };
+@@ -2784 +2790 @@ impl Bpe {
+-                    ranks[left] = u32::MAX;
++                    keys[left] = u64::MAX;

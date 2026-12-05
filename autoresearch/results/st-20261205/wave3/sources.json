@@ -1,0 +1,28 @@
+{
+  "sha256": {
+    "pr76-base-bin": "ee57df062bc24487731ba6ea1ff279593f28c2a93f2c165d0373247dcda0c35b",
+    "pr76-candidate-bin": "0452c18439a75c6fb793c6ebf509ca9ebb36bd2efa7fd0c2f3e2a289c45d6e65",
+    "pr76-base-driver": "9e7d747b50f23f77231f818d6089819d8d951d0421a20cf69c3a22b2f2ede92a",
+    "pr76-candidate-driver": "9e7d747b50f23f77231f818d6089819d8d951d0421a20cf69c3a22b2f2ede92a",
+    "pr76-protocol-original": "c6dba9322e708498c1b7aa136c255c677df3037ee4d8b307a40808b6fec21502",
+    "pr76-final-runner": "0de6d9fb391be86b3d94c7cea8f67f9bf970aa58a6f46a0dda393923306f5598",
+    "w3-14-complete-hash-rows": "5368ccf685ad071790d8ae167bf7133599bd6a6455a083ee3d7035bdec6257b5",
+    "pr74-solo-baseline": "a1ca7793b19c2fc01959499b5b49f2c41961a26f617bbcfa7c201738954f26e8",
+    "pr74-solo-head": "107279d5c354cdefaa4d94b1c083d1def9d8a7bf55ab86cb2050ae67f636b1d3",
+    "pr74-solo-method": "5a34c5cc9ec32bc57fd26ff91e67259ac70b749bb14046315b7475b5dbf4c2f2",
+    "pr72-retry-method": "0e5666a6a58c1e6c145b06d16af30471ab52400bd1e6d41749eb8010a3784d14"
+  },
+  "git": {
+    "rust-baseline": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
+    "pre-merge-main": "bfc6171032aae221f1acfd7c1103234ea200374b",
+    "pr76": "d8eb2944907a5e2e4fe394c30a5b1bfe805c3eef",
+    "pr76-merge": "392ce3bc7e480d5bcfa656002d2afa1050612ad1",
+    "pr70": "eada7cf4180409df9d29ece2a60f79b877224c10",
+    "pr68": "5468e48516faf9634aec1424e75d7a893447725f",
+    "pr72": "631ca40b7131f7564a08f48bd01184d6cad547c5",
+    "pr74-solo": "42f064724c8a9ce53a21b2983ff3cfe0c0ebe80e",
+    "pr74-earlier": "dcf1b6d101fd5db054a3c84c5c2dc96bb15eeb18",
+    "w3-14-combined": "11602e023aff29420dc5d4bb2f6125490f9d2f32",
+    "w3-14-hash-hunk": "3995289c6e4585e6a9731577c9d6f1f37ad8e0e2"
+  }
+}

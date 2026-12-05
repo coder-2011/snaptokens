@@ -1,0 +1,15 @@
+parent bfc6171032aae221f1acfd7c1103234ea200374b
+candidate 677aad234a81506f03b3e933d9c84724a46db711
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+x86_64
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+2c1a287ddda2279a8281f0122c848adc1f650d87dcbef66c715697f4204d2345  Cargo.lock
+4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795  gemma-3.json
+0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3  gpt-oss.json
+enwik8 first 600000 bytes a9f3e8b5378aba6f5e87443d04a1bc31029263629f4982cb7054a84beaa5f143  -

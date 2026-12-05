@@ -1,0 +1,77 @@
+diff --git a/log.md b/log.md
+index 908c1214..42d77a90 100644
+--- a/log.md
++++ b/log.md
+@@ -4906,0 +4907,14 @@ promotion. The 124-cell merged matrix did not benchmark #71. Do not count retrie
++
++### Wave 4 streaming screen — defer withheld UTF-8 validation
++
++Parent SHA: `bfc6171032aae221f1acfd7c1103234ea200374b` (Wave 4 parent).
++Hypothesis: A bounded suffix check before full validation bounds the validation work per withheld ByteLevel stream step, while preserving the exact accepted output and the allocation/state protocol.
++Measured hot cost: Source-level lead, not a measured hot profile: N consecutive literal replacement tokens are valid UTF-8 but HF withholds them; `from_utf8` currently reads all 3×1 through 3×N pending bytes before those decisions. Staged validation passes no more than four trailing bytes to the existing suffix predicate on withheld steps.
++Invariant that makes the shorter path exact: Empty or lossy-U+FFFD-terminated pending bytes emit nothing; an incomplete terminal scalar always produces a trailing U+FFFD. Retain the same pending IDs/bytes and defer full validation and lossy conversion to emitting steps.
++Representation being preserved or changed: No change to stream state, capacity growth, bulk decode/copy loops, API, or partial UTF-8 semantics.
++Expected winning strata: Streams with a long withheld window (literal U+FFFD runs; valid prefix plus incomplete trailing UTF-8).
++Expected adverse strata: Ordinary short-token ASCII and non-ASCII streams, where a new tail check could outrun the saved work; short malformed runs where full validation already failed early.
++Smallest files that need changing: `src/decode_stream.rs`, `tests/tokenizer/streaming.rs`.
++Mechanism evidence: Exact HF Rust 0.22.2 short/chunked and long withheld recovery; release public-API fixture with paired ordinary and withheld streams; allocator accounting for short/long and repeated burst, no external corpora. This is a local screen, not repository evaluator calibration.
++Acceptance rule: Exact per-step parity, identical allocation high-water and retirement, measurable removal of pathological rescanning, and no practically concerning ordinary-stream regression in a predeclared matched smoke check. No general promotion based on this screen.
++Rejection rule: Any parity or memory failure, inconclusive primary effect, or visible ordinary-stream cost without demonstrated real-workload headroom.
+diff --git a/src/decode_stream.rs b/src/decode_stream.rs
+index 0cfa0e44..904a51cd 100644
+--- a/src/decode_stream.rs
++++ b/src/decode_stream.rs
+@@ -159,0 +160,6 @@ impl ByteLevelState {
++        // Withheld steps need only inspect the tail, even if the pending
++        // window has grown across many consecutive replacement tokens.
++        if self.pending_bytes.is_empty() || ends_with_replacement(&self.pending_bytes) {
++            ids.extend_from_slice(token_ids);
++            return None;
++        }
+@@ -161,10 +167,2 @@ impl ByteLevelState {
+-            Ok(text) if !text.is_empty() && !text.ends_with(REPLACEMENT) => text.to_owned(),
+-            Err(err)
+-                if err.error_len().is_some() && !ends_with_replacement(&self.pending_bytes) =>
+-            {
+-                String::from_utf8_lossy(&self.pending_bytes).into_owned()
+-            }
+-            _ => {
+-                ids.extend_from_slice(token_ids);
+-                return None;
+-            }
++            Ok(text) => text.to_owned(),
++            Err(_) => String::from_utf8_lossy(&self.pending_bytes).into_owned(),
+diff --git a/tests/tokenizer/streaming.rs b/tests/tokenizer/streaming.rs
+index 8ece9f24..2e16c479 100644
+--- a/tests/tokenizer/streaming.rs
++++ b/tests/tokenizer/streaming.rs
+@@ -173,0 +174,29 @@ fn byte_level_stream_matches_hugging_face_per_step() {
++#[test]
++fn byte_level_stream_recovers_after_long_withheld_windows() {
++    let config = stream_config("a", byte_level());
++    let tokenizer = Tokenizer::from_json(config.clone()).unwrap();
++    let hf = tokenizers::Tokenizer::from_bytes(serde_json::to_vec(&config).unwrap()).unwrap();
++    for skip in [false, true] {
++        for prompt in [vec![], vec![6, 0], vec![7], vec![2, 3, 4]] {
++            let mut stream = DecodeStream::new(prompt.clone(), skip);
++            let (mut ids, mut prefix, mut index) = (prompt, String::new(), 0);
++            for chunk in std::iter::repeat_n(&[7, 7, 7][..], 512)
++                .chain([&[12, u32::MAX][..], &[2, 3, 4], &[5], &[6, 0], &[]])
++                .chain(std::iter::repeat_n(&[8, 9, 10][..], 512))
++                .chain([&[0][..], &[2], &[3], &[4], &[5], &[]])
++            {
++                let expected = tokenizers::tokenizer::step_decode_stream(
++                    &*hf,
++                    chunk.to_vec(),
++                    skip,
++                    &mut ids,
++                    &mut prefix,
++                    &mut index,
++                )
++                .unwrap();
++                assert_eq!(stream.step_slice(&tokenizer, chunk).unwrap(), expected);
++            }
++        }
++    }
++}
++

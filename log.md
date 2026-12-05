@@ -4904,3 +4904,25 @@ Wave 3 #71 subsequently landed at `53116c28`: the stable-ABI binding avoids a
 redundant copy. Eight pinned pairs/model gave 1.010× affected vs 0.998× controls,
 inside calibration drift. This is an allocation improvement, not a throughput
 promotion. The 124-cell merged matrix did not benchmark #71. Do not count retries or independent reviews as independent replications.
+
+## Wave 3 closeout and Wave 4 screens — 2026-12-05
+
+**What landed:** #76 at `392ce3bc` follows the #75 evidence merge (`bfc61710`).
+Its isolated decode-copy tests do not replace the Waves 1–2 matrices. #68 and
+#70 closed unmerged. The [follow-up index](autoresearch/results/st-20261205/README.md)
+links timing rows, oracle checks, the decision for each lane and the dated
+[GitHub inventory](autoresearch/results/st-20261205/refs.json).
+
+| Measured cost or hypothesis | Result / adverse case |
+|---|---|
+| Decode spans in padded storage | #76 kept the destination-capacity and token checks; latency varied by model and size. See the controls and adverse cells in the [Wave 3 closeout](autoresearch/results/st-20261205/wave3/README.md). |
+| Large adjacency rows / short-merge minimum | 558,947 CSR replay queries returned the expected rank/ID or miss. Scalar replay 1.076×, vector window 0.926×. Four held-out seeds in whole encode reached only 0.5–2.1% median novel gain: park scalar, reject window. Packed-min selector not run; no corresponding gain. |
+| Ragged row lengths | Gemma 32×512 B, four workers with specials: 67→35 allocation calls. Identical and independently rebuilt A/A intervals exceeded the predeclared width limit. Two already collected candidate pairs are unscored; no promotion. |
+| First-call cache / snapshot creation | First byte after JSON / `.st` load used 2.27 / 2.63 ms process CPU in a GPT-2 probe. Removing seeds does not restore missing-initial semantics (#80). In a separate 48-process snapshot-creation screen, median paired peak RSS decreased 10,976 KiB on Qwen but only 44 KiB on Gemma. All T5 RSS observations inherited the launcher high-water floor and are unusable for that comparison. Eleven fixture tests passed. This did not clear the declared multi-BPE resource gate. |
+| Decoder streaming / output reservation | Bounded ByteLevel tail validation removed pathological rescans but lost 12–15% on ordinary Unicode, across all 16 paired runs. Reject. A separate strided reservation simulation reduced reallocations on wiki rows but inflated maximum reservation 10.9× on a valid periodic mix: stop before code. |
+| Force two partitions on eligible 64 KiB ByteLevel documents | Three-model, two-worker novel geometric mean 1.366×, but worst first-call candidate/serial latency 1.667× and worst no-anchor throughput 0.590×. Worker cache RSS rose. Reject: a novel-only aggregate hides the controls. Separate 4 KiB vacancy replay is simulation, not an end-to-end gain. |
+| Normalization / pair processing | T5 whole-input charsmap gate applied to 1/10 authored rows and 0/4 wiki windows. Reject it. The NFC counterexample (#79), padded mask loss (#77) and early pair merge in a processor chain (#78) are correctness defects, not performance gains. |
+
+See the [mechanism screens](autoresearch/results/st-20261205/mechanisms/README.md)
+and [remaining lanes](autoresearch/results/st-20261205/frontiers/README.md) for
+exact workload sizes, tested commits, controls, pending gates and follow-ups.

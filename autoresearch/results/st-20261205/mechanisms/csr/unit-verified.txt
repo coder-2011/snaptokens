@@ -1,0 +1,13 @@
+test models::bpe::tests::adjacency_payloads_follow_sorted_neighbors ... ok
+test models::bpe::snapshot::tests::native_snapshot_rejects_invalid_adjacency_rows ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 206 filtered out; finished in 0.00s
+test models::bpe::snapshot::tests::native_snapshot_bounds_lookup_allocations_by_occupancy ... ok
+test models::bpe::snapshot::tests::bmp_tables_only_contain_whole_bmp_tokens ... ok
+test models::bpe::snapshot::tests::native_snapshot_rejects_unreachable_ranked_slot ... ok
+test models::bpe::snapshot::tests::native_snapshot_rejects_invalid_adjacency_rows ... ok
+test models::bpe::snapshot::tests::packed_arena_requires_utf8_and_scalar_boundaries ... ok
+test models::bpe::snapshot::tests::packed_arena_records_every_bmp_scalar_and_no_partial_tokens ... ok
+test models::bpe::snapshot::tests::merge_shortcuts_match_ranks_and_token_ids ... ok
+test models::bpe::snapshot::tests::cached_lookup_checks_every_large_arena_hash_and_id ... ok
+test models::bpe::snapshot::tests::snapshot_restores_persisted_exact_token_trie ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 199 filtered out; finished in 0.01s

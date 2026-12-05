@@ -1,0 +1,19 @@
+HF 0.22.2, baseline extension 9bec8f47: four pad/flag failures plus two chained-template failures
+FAILED python/tests/test_pair.py::test_post_process_pair_preserves_padded_metadata[True-left]
+FAILED python/tests/test_pair.py::test_post_process_pair_preserves_padded_metadata[True-right]
+FAILED python/tests/test_pair.py::test_post_process_pair_preserves_padded_metadata[False-left]
+FAILED python/tests/test_pair.py::test_post_process_pair_preserves_padded_metadata[False-right]
+FAILED python/tests/test_pair.py::test_pair_template_sequence_keeps_pieces_until_end[True]
+FAILED python/tests/test_pair.py::test_pair_template_sequence_keeps_pieces_until_end[False]
+6 failed, 19 deselected in 0.17s
+
+2e5c4b7c95df66d5bc47ea105225600fab7c0081; extension 34fee5c63034681e0792478ace3ab2166808a283770e3fceffdf0ab4ca17e9bf
+34 passed, 1 deselected in 0.10s
+
+7eeab9935987e25d9a4b416be0206325a919bcee; extension d0d29ebf7f325b27060982442ec8e138627f8f537d4fc6356b0a91e578274b25
+37 passed, 1 deselected in 0.15s
+
+4b5eb88ce4f0f64670316a370c09286cdb66ac37; extension be703d2be952dd8102639193f7f456a0891ec8ea3c76976d5fadac7212275e2a
+HF 0.22.2 focused suite: 37 passed, 1 deselected in 0.09s
+HF 0.23.3 + Transformers 5.26.0 full Python suite: 132 passed in 1.80s
+CPython abi3 smoke: 3.9.25 PASS

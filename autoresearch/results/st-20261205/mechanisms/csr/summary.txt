@@ -1,0 +1,4 @@
+qwen-3 .json med_paired_load_novel_repeat 0.9821 1.0156 0.9859 med_delta_KiB_loadRSS_HWM_endRSS_HWM 4.0 4.0 6.0 4.0 novel ratios [1.003, 0.977, 1.028, 1.04]
+qwen-3 .st med_paired_load_novel_repeat 1.0082 1.0208 1.0149 med_delta_KiB_loadRSS_HWM_endRSS_HWM 54.0 -8.0 -10.0 -8.0 novel ratios [1.014, 1.022, 1.134, 1.019]
+gpt-2 .json med_paired_load_novel_repeat 0.9871 1.0109 1.0309 med_delta_KiB_loadRSS_HWM_endRSS_HWM 20.0 8.0 -62.0 -62.0 novel ratios [0.947, 1.027, 1.039, 0.995]
+gpt-2 .st med_paired_load_novel_repeat 1.0035 1.0047 0.9969 med_delta_KiB_loadRSS_HWM_endRSS_HWM 2.0 -136.0 -98.0 -98.0 novel ratios [0.969, 1.048, 0.996, 1.013]

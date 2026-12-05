@@ -1,0 +1,39 @@
+warning: `package.homepage` is redundant with `package.repository`
+  --> Cargo.toml:17:12
+   |
+16 | repository = "https://github.com/coder-2011/snaptokens"
+   |              ------------------------------------------
+17 | homepage = "https://github.com/coder-2011/snaptokens"
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `snaptokens` (manifest) generated 1 warning
+   Compiling snaptokens v0.2.7 (/tmp/snap-w4-competitor)
+    Finished `release` profile [optimized] target(s) in 1m 27s
+     Running unittests src/lib.rs (/tmp/verify74/target/release/build/snaptokens/4bbc9f17074a873f/out/snaptokens-4bbc9f17074a873f)
+
+running 1 test
+two-part parity gpt-2 0 [0..32838, 32838..65536]
+two-part parity gpt-2 1 [0..32771, 32771..65536]
+two-part parity gpt-2 2 [0..32770, 32770..65536]
+two-part parity gpt-2 3 [0..32768, 32768..65536]
+two-part parity gpt-2 4 [0..32768, 32768..65536]
+two-part parity qwen-3 0 [0..32838, 32838..65536]
+two-part parity qwen-3 1 [0..32771, 32771..65536]
+two-part parity qwen-3 2 [0..32770, 32770..65536]
+two-part parity qwen-3 3 [0..32768, 32768..65536]
+two-part parity qwen-3 4 [0..32768, 32768..65536]
+two-part parity gpt-oss 0 [0..32838, 32838..65536]
+two-part parity gpt-oss 1 [0..32771, 32771..65536]
+two-part parity gpt-oss 2 [0..32770, 32770..65536]
+two-part parity gpt-oss 3 [0..32768, 32768..65536]
+two-part parity gpt-oss 4 [0..32768, 32768..65536]
+two-part parity deepseek-v3-2 0 [0..32838, 32838..65536]
+two-part parity deepseek-v3-2 1 [0..32771, 32771..65536]
+two-part parity deepseek-v3-2 2 [0..32770, 32770..65536]
+two-part parity deepseek-v3-2 3 [0..32768, 32768..65536]
+two-part parity deepseek-v3-2 4 [0..32768, 32768..65536]
+test models::bpe::encode::tests::two_part_bytelevel_parity_diagnostic ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 207 filtered out; finished in 5.71s

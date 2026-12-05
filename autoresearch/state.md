@@ -1,14 +1,29 @@
 # Snaptokens AutoResearch state
 
-Updated: 2026-12-04
+Updated: 2026-12-05
 
 This file is the compact mutable context for the next optimization campaign. Stable rules live in [`../AGENTS.md`](../AGENTS.md); complete retained and rejected evidence lives in [`../log.md`](../log.md).
 
 ## Status
 
+### Wave 4 checkpoint (2026-12-05)
+
+`main` advanced to `392ce3bc7e480d5bcfa656002d2afa1050612ad1` via #76,
+which retains the padded-arena decode copy change. The older cumulative Intel
+matrix still ends at `86dcfea1`. #68 and #70 closed unmerged. The
+[follow-up evidence](results/st-20261205/README.md) records what was measured
+on which head, stopped experiments, and the current disposition of the scanner
+and pair correctness work. This checkpoint does not alter the frozen general
+champion or replace the earlier evidence.
+
+Prioritize the public-contract discrepancies (#77–80) independently; do not
+count #81 as fixing arbitrary processor chains. For further speed work, isolate
+startup, snapshot creation, warmed encode and decode. A failed identical-binary
+calibration is a reason to stop timing, not to average in more candidate runs.
+
 ### December PR campaign: implementation baseline, not a general champion
 
-`main` at the audit is `53116c28475483c08cfa50270fa2a572adaf10ae`
+`main` at the earlier December 4 audit was `53116c28475483c08cfa50270fa2a572adaf10ae`
 (includes #71, retained for allocation reduction, not a throughput gain). The
 merged Waves 1–2 benchmark still ends at `86dcfea1`. Start a follow-up from a verified current SHA, not from a
 Wave 3 worktree. The [December evidence index](results/st-20261204/README.md)

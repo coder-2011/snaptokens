@@ -1,0 +1,59 @@
+diff --git a/python/tests/test_pair.py b/python/tests/test_pair.py
+index 3d8fb865..f983e00d 100644
+--- a/python/tests/test_pair.py
++++ b/python/tests/test_pair.py
+@@ -337,3 +337,54 @@ def test_transformers_patch_encodes_pairs(tmp_path) -> None:
+         assert result["attention_mask"] == expected["attention_mask"]
+     finally:
+         snaptokens.unpatch_transformers()
++
++
++@pytest.mark.parametrize("direction", ["left", "right"])
++@pytest.mark.parametrize("add_special_tokens", [True, False])
++def test_post_process_pair_preserves_padded_metadata(
++    tmp_path, direction, add_special_tokens
++) -> None:
++    config = _pair_template_config()
++    tokenizer = _load(tmp_path, config)
++    reference = _load_reference(config)
++    for processor in (tokenizer, reference):
++        processor.enable_padding(length=4, direction=direction, pad_id=0, pad_type_id=7)
++    inputs = [
++        (processor.encode("a", add_special_tokens=False),
++         processor.encode("b", add_special_tokens=False))
++        for processor in (tokenizer, reference)
++    ]
++    for processor in (tokenizer, reference):
++        processor.no_padding()
++    ours = tokenizer.post_process(*inputs[0], add_special_tokens=add_special_tokens)
++    theirs = reference.post_process(*inputs[1], add_special_tokens=add_special_tokens)
++    for field in ("ids", "type_ids", "special_tokens_mask", "attention_mask"):
++        assert getattr(ours, field) == getattr(theirs, field), field
++
++
++@pytest.mark.parametrize("add_special_tokens", [True, False])
++def test_pair_template_sequence_keeps_pieces_until_end(tmp_path, add_special_tokens) -> None:
++    config = _pair_template_config()
++    original = config["post_processor"]
++    config["post_processor"] = {
++        "type": "Sequence",
++        "processors": [
++            {**original, "pair": [
++                {"Sequence": {"id": "A", "type_id": 0}},
++                {"Sequence": {"id": "B", "type_id": 1}},
++            ]},
++            {**original, "single": [{"Sequence": {"id": "A", "type_id": 0}}],
++             "pair": [
++                {"SpecialToken": {"id": "<s>", "type_id": 0}},
++                {"Sequence": {"id": "A", "type_id": 0}},
++                {"Sequence": {"id": "B", "type_id": 1}},
++             ]},
++        ],
++    }
++    tokenizer = _load(tmp_path, config)
++    reference = _load_reference(config)
++    for first, second in PAIR_INPUTS:
++        ours = tokenizer.encode(first, pair=second, add_special_tokens=add_special_tokens)
++        theirs = reference.encode(first, pair=second, add_special_tokens=add_special_tokens)
++        for field in ("ids", "type_ids", "special_tokens_mask", "attention_mask"):
++            assert getattr(ours, field) == getattr(theirs, field), (first, second, field)
