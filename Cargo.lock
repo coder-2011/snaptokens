@@ -1470,7 +1470,6 @@ dependencies = [
  "dary_heap",
  "fancy-regex",
  "hf-hub",
- "icu_normalizer",
  "icu_properties",
  "libc",
  "memchr",
@@ -1480,6 +1479,7 @@ dependencies = [
  "spm_precompiled",
  "thiserror",
  "tokenizers",
+ "unicode-normalization-alignments",
 ]
 
 [[package]]
