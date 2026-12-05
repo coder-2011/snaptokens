@@ -5,7 +5,7 @@ Fast BPE and Unigram tokenization in Rust.
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/coder-2011/snaptokens/main/assets/benchmark-throughput-a8b4520196a2.svg" alt="Throughput relative to Hugging Face for batches of 1, 32, and 512, then single 4 KiB and 64 KiB inputs. Snaptokens: 58.2×, 24.2×, 20.5×, 94.9×, 107.2×. Gigatoken: 16.7×, 12.8×, 14.8×, 52.7×, 77.9×.">
+  <a href="autoresearch/results/st-20261204/headroom/README.md"><img src="assets/benchmark-hf-1rc5.svg" alt="GPT-OSS Python encode speed, Snaptokens relative to compiled Hugging Face Tokenizers 1.0.0rc5. First 64K: 0.16×, Novel 4K: 1.08×, Novel 64K: 1.13×, Novel 1M: 2.70×, Repeated 32 × 140: 1.68×."></a>
 </p>
 
 snaptokens is a high-performance tokenizer, built to be compatible with hf tokenziers.

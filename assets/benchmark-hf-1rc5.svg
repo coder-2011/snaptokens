@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="850" height="365" viewBox="0 0 850 365" role="img" aria-labelledby="title">
+<title id="title">GPT-OSS encode speed relative to compiled Hugging Face Tokenizers 1.0.0rc5</title>
+<rect width="850" height="365" rx="10" fill="#faf9f6"/>
+<g font-family="system-ui, sans-serif" fill="#242424">
+<text x="30" y="45" font-size="26" font-weight="650">Snaptokens vs. compiled Hugging Face Tokenizers</text>
+<text x="30" y="75" font-size="16">GPT-OSS · Python · 4-vCPU Intel Xeon · JSON model · higher is faster</text>
+<text x="30" y="123" font-size="16">First 64K</text><rect x="205" y="105" width="29.59" height="24" rx="3" fill="#236e68"/><text x="245.59" y="123" font-size="16">0.16×</text>
+<text x="30" y="163" font-size="16">Novel 4K</text><rect x="205" y="145" width="199.75" height="24" rx="3" fill="#236e68"/><text x="415.75" y="163" font-size="16">1.08×</text>
+<text x="30" y="203" font-size="16">Novel 64K</text><rect x="205" y="185" width="208.25" height="24" rx="3" fill="#236e68"/><text x="424.25" y="203" font-size="16">1.13×</text>
+<text x="30" y="243" font-size="16">Novel 1M</text><rect x="205" y="225" width="499.36" height="24" rx="3" fill="#236e68"/><text x="715.36" y="243" font-size="16">2.70×</text>
+<text x="30" y="283" font-size="16">Repeated 32 × 140</text><rect x="205" y="265" width="311.65" height="24" rx="3" fill="#236e68"/><text x="527.65" y="283" font-size="16">1.68×</text>
+<path d="M390 92v210" stroke="#414141" stroke-dasharray="4 4"/>
+<text x="390" y="324" text-anchor="middle" font-size="15">1× = HF 1.0.0rc5</text>
+<text x="30" y="350" font-size="13">Input sizes in characters. First encode after load; novel inputs after warm-up. Snaptokens 0.2.7.</text>
+</g></svg>
