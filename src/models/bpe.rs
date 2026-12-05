@@ -20,25 +20,20 @@ use super::Result;
 use crate::pre_tokenizers::{BYTE_TO_CHAR, FusedPieceSink};
 use crate::unchecked_vec::UncheckedVec;
 use huge_page_buf::{HugePageBuf, Zeroable};
+use merges::{
+    CompactMergeTable, GeneralStorage, MergeStorage, NO_CODE, NO_MERGE_VAL, RANK_SUB_BITS,
+    RankCodedStorage, SMALL_KEY_BITS, SMALL_KEY_MASK, SMALL_MERGE_MAX, min_key_u32, min_key_u64,
+};
 
 type TokenId = u32;
 type ParsedMergeMap = HashMap<(u32, u32), (u32, u32)>;
 type Vocab = HashMap<String, u32>;
 
 const INVALID_TOKEN: u32 = u32::MAX;
-const DENSE_MERGE_BITS: u32 = 9;
-const DENSE_MERGE_LIMIT: u32 = 1 << DENSE_MERGE_BITS;
-const DENSE_MERGE_SIZE: usize = 1 << (DENSE_MERGE_BITS * 2);
-const MAX_DENSE_RANKED_LIMIT: u32 = 1 << 10;
 const FUSED_CACHE_PROBED_SEED_LIMIT: usize = 160 * 1024;
 
 const EMPTY_KEY: u64 = u64::MAX;
 const NO_MERGE_CANDIDATE: u64 = u64::MAX;
-
-#[inline(always)]
-fn pack_merge_candidate(rank: u32, new_id: u32) -> u64 {
-    (rank as u64) << 32 | new_id as u64
-}
 
 const BYTE_TO_UTF8: [[u8; 2]; 256] = build_byte_to_utf8();
 const BYTE_TO_UTF8_LEN: [u8; 256] = build_byte_to_utf8_len();
@@ -1590,12 +1585,15 @@ macro_rules! run_merge_loop_body {
             if sym.prev >= 0 {
                 let prev_idx = sym.prev as usize;
                 let prev_c = unsafe { *symbols.get_unchecked(prev_idx) }.c;
-                if let Some((rank, merged_id)) = $bpe.merge_adj.get(prev_c, new_id) {
+                let merged = $bpe.merges.lookup_compact_priority(prev_c, new_id);
+                if merged != NO_MERGE_VAL {
                     unsafe {
-                        *candidates.get_unchecked_mut(prev_idx) =
-                            pack_merge_candidate(rank, merged_id);
+                        *candidates.get_unchecked_mut(prev_idx) = merged;
                     }
-                    heap.push(Reverse(MergeEntry::new(rank, sym.prev as u32)));
+                    heap.push(Reverse(MergeEntry::new(
+                        (merged >> 32) as u32,
+                        sym.prev as u32,
+                    )));
                 } else {
                     unsafe {
                         *candidates.get_unchecked_mut(prev_idx) = NO_MERGE_CANDIDATE;
@@ -1605,11 +1603,12 @@ macro_rules! run_merge_loop_body {
             let new_next = next_sym.next;
             if new_next >= 0 {
                 let next_c = unsafe { *symbols.get_unchecked(new_next as usize) }.c;
-                if let Some((rank, merged_id)) = $bpe.merge_adj.get(new_id, next_c) {
+                let merged = $bpe.merges.lookup_compact_priority(new_id, next_c);
+                if merged != NO_MERGE_VAL {
                     unsafe {
-                        *candidates.get_unchecked_mut(pos) = pack_merge_candidate(rank, merged_id);
+                        *candidates.get_unchecked_mut(pos) = merged;
                     }
-                    heap.push(Reverse(MergeEntry::new(rank, pos as u32)));
+                    heap.push(Reverse(MergeEntry::new((merged >> 32) as u32, pos as u32)));
                 } else {
                     unsafe {
                         *candidates.get_unchecked_mut(pos) = NO_MERGE_CANDIDATE;
@@ -1625,7 +1624,7 @@ macro_rules! run_merge_loop_body {
         let mut index = 0_i32;
         while index >= 0 {
             let symbol = unsafe { *symbols.get_unchecked(index as usize) };
-            $out.push(symbol.c);
+            $out.push($bpe.merges.unmap_id(symbol.c));
             index = symbol.next;
         }
     }};
@@ -1635,136 +1634,6 @@ thread_local! {
     static TL_MERGE_SCRATCH: RefCell<MergeScratch> = RefCell::new(MergeScratch::default());
     static TL_ENCODED_MERGE_SCRATCH: RefCell<EncodedMergeScratch> =
         RefCell::new(EncodedMergeScratch::default());
-}
-
-// Equal power-of-two arrays share a mask and retain an empty key to terminate unchecked probing.
-#[derive(Clone, PartialEq)]
-struct RankedMergeMap {
-    mask: usize,
-    keys: UncheckedVec<u64>,
-    // Packed `rank << 32 | merged_id`, indexed by the matching pair's key slot.
-    values: UncheckedVec<u64>,
-}
-
-impl RankedMergeMap {
-    fn from_parsed(parsed: &ParsedMergeMap) -> Self {
-        if parsed.is_empty() {
-            return Self {
-                mask: 0,
-                keys: UncheckedVec::default(),
-                values: UncheckedVec::default(),
-            };
-        }
-        let capacity = (parsed.len() * 2).next_power_of_two();
-        let mask = capacity - 1;
-        let mut keys = vec![EMPTY_KEY; capacity];
-        let mut values = vec![0; capacity];
-
-        for (&(t1, t2), &(rank, merged_id)) in parsed {
-            let key = pack_pair(t1, t2);
-            let mut idx = pair_slot(key, mask);
-            loop {
-                if keys[idx] == EMPTY_KEY {
-                    keys[idx] = key;
-                    values[idx] = (rank as u64) << 32 | merged_id as u64;
-                    break;
-                }
-                idx = (idx + 1) & mask;
-            }
-        }
-
-        Self {
-            mask,
-            keys: keys.into(),
-            values: values.into(),
-        }
-    }
-
-    #[inline(always)]
-    fn get(&self, t1: u32, t2: u32) -> Option<(u32, u32)> {
-        if self.keys.is_empty() {
-            return None;
-        }
-        let key = pack_pair(t1, t2);
-        let mut idx = pair_slot(key, self.mask);
-        loop {
-            let slot_key = unsafe { *self.keys.get_unchecked(idx) };
-            if slot_key == key {
-                let payload = unsafe { *self.values.get_unchecked(idx) };
-                return Some(((payload >> 32) as u32, payload as u32));
-            }
-            if slot_key == EMPTY_KEY {
-                return None;
-            }
-            idx = (idx + 1) & self.mask;
-        }
-    }
-
-    fn len(&self) -> usize {
-        self.keys.iter().filter(|&&key| key != EMPTY_KEY).count()
-    }
-}
-
-#[derive(Clone)]
-struct MergeAdjacency {
-    offsets: UncheckedVec<u32>,
-    // Sorted `neighbor << 32 | rank` keys keep payload reads out of unsuccessful probes.
-    keys: UncheckedVec<u64>,
-    new_ids: UncheckedVec<u32>,
-}
-
-impl MergeAdjacency {
-    fn from_parsed(parsed: &ParsedMergeMap, vocab_size: usize) -> Self {
-        let mut counts = vec![0u32; vocab_size];
-        for &(left, _right) in parsed.keys() {
-            counts[left as usize] += 1;
-        }
-
-        let mut offsets = Vec::with_capacity(vocab_size + 1);
-        offsets.push(0u32);
-        let mut running = 0u32;
-        for &c in &counts {
-            running += c;
-            offsets.push(running);
-        }
-
-        let mut rows = vec![(0u64, 0u32); running as usize];
-        let mut write_pos = offsets[..vocab_size].to_vec();
-        for (&(left, right), &(rank, merged_id)) in parsed {
-            let idx = write_pos[left as usize] as usize;
-            rows[idx] = ((right as u64) << 32 | rank as u64, merged_id);
-            write_pos[left as usize] += 1;
-        }
-
-        for i in 0..vocab_size {
-            let start = offsets[i] as usize;
-            let end = offsets[i + 1] as usize;
-            rows[start..end].sort_unstable_by_key(|&(key, _)| key);
-        }
-
-        let (keys, new_ids): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
-        Self {
-            offsets: offsets.into(),
-            keys: keys.into(),
-            new_ids: new_ids.into(),
-        }
-    }
-
-    #[inline(always)]
-    fn get(&self, left: u32, right: u32) -> Option<(u32, u32)> {
-        let start = unsafe { *self.offsets.get_unchecked(left as usize) } as usize;
-        let end = unsafe { *self.offsets.get_unchecked(left as usize + 1) } as usize;
-        let keys = unsafe { self.keys.get_unchecked(start..end) };
-        let target = (right as u64) << 32;
-        let idx = keys.partition_point(|&key| key < target);
-        match keys.get(idx) {
-            Some(&key) if (key >> 32) as u32 == right => {
-                let new_id = unsafe { *self.new_ids.get_unchecked(start + idx) };
-                Some((key as u32, new_id))
-            }
-            _ => None,
-        }
-    }
 }
 
 /// A fully parsed BPE vocabulary, merge graph, and encode-time caches.
@@ -1785,15 +1654,9 @@ pub struct Bpe {
     byte_to_initial_token: [u32; 256],
     byte_fallback_token_ids: [u32; 256],
     single_char_token: [u32; 128],
-    ranked_merge_map: RankedMergeMap,
-    byte_pair_initial: UncheckedVec<(u32, u32)>,
-    dense_merge: UncheckedVec<u64>,
-    dense_ranked_merge: UncheckedVec<u32>,
-    // Bit width of each dense ranked-table endpoint; zero means no table.
-    dense_ranked_bits: u32,
+    merges: CompactMergeTable,
     ranked_merges: bool,
     fused_cache_seeds: Vec<(u128, u32)>,
-    merge_adj: MergeAdjacency,
     ignore_merges: bool,
     byte_fallback: bool,
     /// Byte-pair coverage used to find BPE-safe input split boundaries.
@@ -1853,31 +1716,20 @@ fn decomposition_initial_token(ch: char, vocab: &Vocab, bmp_char_token: &[u32]) 
     }
 }
 
-fn decomposition_merge(
-    left: TokenId,
-    right: TokenId,
-    initial_token_byte: &[u16],
-    byte_pair_initial: &[(u32, u32)],
-    merge_adjacency: &MergeAdjacency,
-) -> Option<(u32, u32)> {
-    let left_byte = initial_token_byte[left as usize];
-    let right_byte = initial_token_byte[right as usize];
-    if left_byte != u16::MAX && right_byte != u16::MAX {
-        let pair = byte_pair_initial[left_byte as usize * 256 + right_byte as usize];
-        return (pair.0 != u32::MAX).then_some(pair);
-    }
-    merge_adjacency.get(left, right)
-}
-
 fn reduce_decomposition_tokens(
     tokens: &mut [TokenId],
-    initial_token_byte: &[u16],
-    byte_pair_initial: &[(u32, u32)],
-    merge_adjacency: &MergeAdjacency,
+    merges: &CompactMergeTable,
 ) -> Decomposition {
     let mut len = tokens.len();
     if len < 2 {
         return Decomposition::CharsNotInVocab;
+    }
+    for token in tokens.iter_mut() {
+        let compact = merges.compact_id(*token);
+        if compact == INVALID_TOKEN {
+            return Decomposition::Stuck;
+        }
+        *token = compact;
     }
 
     loop {
@@ -1885,24 +1737,25 @@ fn reduce_decomposition_tokens(
         let mut best_pos = usize::MAX;
         let mut best_new = 0;
         for i in 0..len - 1 {
-            if let Some((rank, new_id)) = decomposition_merge(
-                tokens[i],
-                tokens[i + 1],
-                initial_token_byte,
-                byte_pair_initial,
-                merge_adjacency,
-            ) && rank < best_rank
-            {
-                best_rank = rank;
-                best_pos = i;
-                best_new = new_id;
+            let val = merges.lookup_compact_priority(tokens[i], tokens[i + 1]);
+            if val != NO_MERGE_VAL {
+                let rank = (val >> 32) as u32;
+                if best_pos == usize::MAX || rank < best_rank {
+                    best_rank = rank;
+                    best_pos = i;
+                    best_new = val as u32;
+                }
             }
         }
         if best_pos == usize::MAX {
             return Decomposition::Stuck;
         }
         if len == 2 {
-            return Decomposition::Pair(tokens[0], tokens[1], best_new);
+            return Decomposition::Pair(
+                merges.unmap_id(tokens[0]),
+                merges.unmap_id(tokens[1]),
+                merges.unmap_id(best_new),
+            );
         }
         tokens[best_pos] = best_new;
         // Drop the merged right symbol; the new token stays at `best_pos`.
@@ -1914,9 +1767,7 @@ fn reduce_decomposition_tokens(
 fn encoding_decomposition_heap(
     text: &str,
     vocab: &Vocab,
-    initial_token_byte: &[u16],
-    byte_pair_initial: &[(u32, u32)],
-    merge_adjacency: &MergeAdjacency,
+    merges: &CompactMergeTable,
     bmp_char_token: &[u32],
 ) -> Decomposition {
     let mut tokens = Vec::new();
@@ -1926,34 +1777,20 @@ fn encoding_decomposition_heap(
         };
         tokens.push(token);
     }
-    reduce_decomposition_tokens(
-        &mut tokens,
-        initial_token_byte,
-        byte_pair_initial,
-        merge_adjacency,
-    )
+    reduce_decomposition_tokens(&mut tokens, merges)
 }
 
 fn encoding_decomposition(
     text: &str,
     vocab: &Vocab,
-    initial_token_byte: &[u16],
-    byte_pair_initial: &[(u32, u32)],
-    merge_adjacency: &MergeAdjacency,
+    merges: &CompactMergeTable,
     bmp_char_token: &[u32],
 ) -> Decomposition {
     let mut tokens = [INVALID_TOKEN; DECOMPOSITION_STACK_CAPACITY];
     let mut len = 0;
     for ch in text.chars() {
         if len == tokens.len() {
-            return encoding_decomposition_heap(
-                text,
-                vocab,
-                initial_token_byte,
-                byte_pair_initial,
-                merge_adjacency,
-                bmp_char_token,
-            );
+            return encoding_decomposition_heap(text, vocab, merges, bmp_char_token);
         }
         let Some(token) = decomposition_initial_token(ch, vocab, bmp_char_token) else {
             return Decomposition::CharsNotInVocab;
@@ -1961,12 +1798,7 @@ fn encoding_decomposition(
         tokens[len] = token;
         len += 1;
     }
-    reduce_decomposition_tokens(
-        &mut tokens[..len],
-        initial_token_byte,
-        byte_pair_initial,
-        merge_adjacency,
-    )
+    reduce_decomposition_tokens(&mut tokens[..len], merges)
 }
 
 fn parse_merges(vocab: &Vocab, merges: &[Value]) -> Result<ParsedMergeMap> {
@@ -2009,73 +1841,6 @@ fn parse_merge_entry(entry: &Value) -> Result<(&str, &str)> {
             Ok((left, right))
         }
         _ => Err(format!("unrecognized merge entry format: {entry:?}")),
-    }
-}
-
-fn initial_token_byte_map(byte_to_initial_token: &[TokenId; 256], vocab_size: usize) -> Vec<u16> {
-    let mut initial_token_byte = vec![u16::MAX; vocab_size];
-    for (byte, &token) in byte_to_initial_token.iter().enumerate() {
-        if token != INVALID_TOKEN {
-            initial_token_byte[token as usize] = byte as u16;
-        }
-    }
-    initial_token_byte
-}
-
-/// Encode-time shortcuts derived from the same merge pairs for both load paths.
-struct MergeShortcuts {
-    byte_pair_initial: Vec<(u32, u32)>,
-    dense_ranked_bits: u32,
-    dense_ranked_merge: Vec<u32>,
-    dense_merge: Vec<u64>,
-}
-
-impl MergeShortcuts {
-    fn new(byte_ids: &[TokenId; 256], byte_fallback: bool, ranked_merges: bool) -> Self {
-        let (bits, ranked) = if ranked_merges
-            && !byte_fallback
-            && byte_ids.iter().all(|&id| id < MAX_DENSE_RANKED_LIMIT)
-        {
-            let max_initial = byte_ids.iter().copied().max().unwrap();
-            let bits = (u32::BITS - max_initial.leading_zeros()).max(1);
-            (bits, vec![u32::MAX; 1 << (2 * bits)])
-        } else {
-            (0, Vec::new())
-        };
-        let dense_merge = if ranked.is_empty()
-            && !byte_fallback
-            && byte_ids.iter().all(|&id| id < DENSE_MERGE_LIMIT)
-        {
-            vec![u64::MAX; DENSE_MERGE_SIZE]
-        } else {
-            Vec::new()
-        };
-        Self {
-            byte_pair_initial: vec![(u32::MAX, INVALID_TOKEN); 65536],
-            dense_ranked_bits: bits,
-            dense_ranked_merge: ranked,
-            dense_merge,
-        }
-    }
-
-    fn insert(&mut self, left: u32, right: u32, rank: u32, id: u32, initial_bytes: &[u16]) {
-        let left_byte = initial_bytes[left as usize];
-        let right_byte = initial_bytes[right as usize];
-        if left_byte != u16::MAX && right_byte != u16::MAX {
-            self.byte_pair_initial[left_byte as usize * 256 + right_byte as usize] = (rank, id);
-        }
-        if !self.dense_ranked_merge.is_empty() {
-            let bits = self.dense_ranked_bits;
-            let limit = 1 << bits;
-            if left < limit && right < limit {
-                self.dense_ranked_merge[(left << bits | right) as usize] = id;
-            }
-        } else if !self.dense_merge.is_empty()
-            && left < DENSE_MERGE_LIMIT
-            && right < DENSE_MERGE_LIMIT
-        {
-            self.dense_merge[(left << DENSE_MERGE_BITS | right) as usize] = pack_pair(rank, id);
-        }
     }
 }
 
@@ -2145,7 +1910,6 @@ impl Bpe {
                 byte_to_initial_token[byte_val as usize] = id;
             }
         }
-        let merge_adj = MergeAdjacency::from_parsed(&merge_map, vocab_size);
         let rank_offset = merge_map
             .values()
             .find_map(|&(rank, id)| (rank == 0).then_some(id));
@@ -2154,12 +1918,13 @@ impl Bpe {
                 .values()
                 .all(|&(rank, id)| rank.checked_add(offset) == Some(id))
         });
-        let initial_token_byte = initial_token_byte_map(&byte_to_initial_token, vocab_size);
-        let mut shortcuts =
-            MergeShortcuts::new(&byte_to_initial_token, byte_fallback, ranked_merges);
-        for (&(left, right), &(rank, id)) in &merge_map {
-            shortcuts.insert(left, right, rank, id, &initial_token_byte);
-        }
+        let merges = CompactMergeTable::from_parsed(
+            &merge_map,
+            vocab_size,
+            &byte_to_initial_token,
+            byte_fallback,
+        );
+        drop(merge_map);
 
         let (unmerge_map, mut is_orphan) = {
             let mut unmerge_map = (0..=max_token).map(|t| (t, t)).collect::<Vec<_>>();
@@ -2169,14 +1934,7 @@ impl Bpe {
                     continue;
                 }
                 let token = tid as TokenId;
-                match encoding_decomposition(
-                    text,
-                    vocab,
-                    &initial_token_byte,
-                    &shortcuts.byte_pair_initial,
-                    &merge_adj,
-                    &bmp_char_token,
-                ) {
+                match encoding_decomposition(text, vocab, &merges, &bmp_char_token) {
                     // A whole-spelling shortcut is valid only if the final merge produces this exact token ID.
                     Decomposition::Pair(left, right, merged) if merged == token => {
                         unmerge_map[tid] = (left, right);
@@ -2202,8 +1960,6 @@ impl Bpe {
             // Exact whole-piece lookup must include tokens the merge graph cannot construct.
             is_orphan.fill(false);
         }
-
-        let ranked_merge_map = RankedMergeMap::from_parsed(&merge_map);
 
         let mut byte_fallback_token_ids = [INVALID_TOKEN; 256];
         if byte_fallback {
@@ -2276,14 +2032,9 @@ impl Bpe {
             byte_to_initial_token,
             byte_fallback_token_ids,
             single_char_token,
-            ranked_merge_map,
-            byte_pair_initial: shortcuts.byte_pair_initial.into(),
-            dense_merge: shortcuts.dense_merge.into(),
-            dense_ranked_merge: shortcuts.dense_ranked_merge.into(),
-            dense_ranked_bits: shortcuts.dense_ranked_bits,
+            merges,
             ranked_merges,
             fused_cache_seeds,
-            merge_adj,
             ignore_merges,
             byte_fallback,
             bigram_bridge_table,
@@ -2298,7 +2049,7 @@ impl Bpe {
 
         let mut limit = u32::MAX;
         loop {
-            if let Some((_rank, t)) = self.ranked_merge_map.get(t1, t2)
+            if let Some((_rank, t)) = self.merges.get_external(t1, t2)
                 && t < limit
             {
                 return false;
@@ -2469,102 +2220,340 @@ impl Bpe {
     }
 
     #[inline]
-    fn merge_initial_encoded_short(&self, initial: &[TokenId], out: &mut Vec<u32>) {
-        match initial.len() {
-            0 => {}
-            1 => out.push(initial[0]),
-            2..=15 => self.merge_short_encoded_into::<16>(initial, out),
-            _ => self.merge_short_encoded_into::<32>(initial, out),
+    fn emit_compact_chain(&self, ids: &[u32], next: &[u8], n: usize, out: &mut Vec<u32>) {
+        let mut i = 0usize;
+        if let Some(offset) = self.merges.unmap_offset() {
+            while i < n {
+                out.push(ids[i] + offset);
+                i = next[i] as usize;
+            }
+            return;
+        }
+        let unmap = self.merges.unmap();
+        while i < n {
+            // SAFETY: compact IDs in `ids` originate from `self.merges`.
+            out.push(unsafe { *unmap.get_unchecked(ids[i] as usize) });
+            i = next[i] as usize;
         }
     }
 
     #[inline]
-    fn merge_short_encoded_into<const CAPACITY: usize>(
-        &self,
-        initial: &[TokenId],
-        out: &mut Vec<u32>,
-    ) {
-        let n = initial.len();
-        debug_assert!((2..CAPACITY).contains(&n));
+    fn merge_initial_encoded_short(&self, initial: &[TokenId], out: &mut Vec<u32>) {
+        match initial.len() {
+            0 => {}
+            1 => out.push(initial[0]),
+            2..=16 => self.merge_encoded_runs::<16>(initial, out),
+            17..=32 => self.merge_encoded_runs::<32>(initial, out),
+            _ => self.merge_encoded_runs::<SMALL_MERGE_MAX>(initial, out),
+        }
+    }
 
-        let mut symbols = [0u32; CAPACITY];
-        let mut next = [0u8; CAPACITY];
-        let mut prev = [0u8; CAPACITY];
-        // Pack `(rank << 32) | pos` so a single min finds the lowest rank, leftmost position,
-        // and `u64::MAX` remains distinct even from a rule with `rank == u32::MAX`.
-        let mut keys = [u64::MAX; CAPACITY];
-        let mut merged = [0u32; CAPACITY];
-
-        for (i, &id) in initial.iter().enumerate() {
-            symbols[i] = id;
-            next[i] = (i + 1) as u8;
-            prev[i] = (i as u8).wrapping_sub(1);
-            if i > 0
-                && let Some((rank, new_id)) = self.merge_adj.get(symbols[i - 1], id)
-            {
-                keys[i - 1] = (rank as u64) << 32 | (i - 1) as u64;
-                merged[i - 1] = new_id;
+    #[inline]
+    fn merge_encoded_runs<const N: usize>(&self, initial: &[TokenId], out: &mut Vec<u32>) {
+        let mut run = [0u32; N];
+        let mut k = 0usize;
+        for &ext in initial {
+            let c = self.merges.compact_id(ext);
+            if c == INVALID_TOKEN {
+                self.flush_compact_run::<N>(&mut run, k, out);
+                k = 0;
+                out.push(ext);
+            } else {
+                run[k] = c;
+                k += 1;
             }
         }
+        self.flush_compact_run::<N>(&mut run, k, out);
+    }
 
-        loop {
-            let mut best_key = u64::MAX;
-            for &key in &keys[..n - 1] {
-                best_key = best_key.min(key);
+    #[inline]
+    fn flush_compact_run<const N: usize>(&self, run: &mut [u32; N], k: usize, out: &mut Vec<u32>) {
+        match k {
+            0 => {}
+            1 => out.push(self.merges.unmap_id(run[0])),
+            2 => match self.merges.storage() {
+                MergeStorage::RankCoded(rc) => {
+                    let code = rc.lookup(run[0], run[1]);
+                    if code == NO_CODE {
+                        out.push(self.merges.unmap_id(run[0]));
+                        out.push(self.merges.unmap_id(run[1]));
+                    } else {
+                        out.push(self.merges.unmap_id(code >> RANK_SUB_BITS));
+                    }
+                }
+                MergeStorage::General(g) => {
+                    let val = g.lookup(run[0], run[1]);
+                    if val == NO_MERGE_VAL {
+                        out.push(self.merges.unmap_id(run[0]));
+                        out.push(self.merges.unmap_id(run[1]));
+                    } else {
+                        out.push(self.merges.unmap_id(val as u32));
+                    }
+                }
+            },
+            _ => match self.merges.storage() {
+                MergeStorage::RankCoded(rc) => {
+                    if k <= 16 && N > 16 {
+                        let mut small = [0u32; 16];
+                        small[..k].copy_from_slice(&run[..k]);
+                        self.merge_compact_codes::<16>(rc, &mut small, k, out);
+                    } else {
+                        self.merge_compact_codes::<N>(rc, run, k, out);
+                    }
+                }
+                MergeStorage::General(g) => {
+                    if k <= 16 && N > 16 {
+                        let mut small = [0u32; 16];
+                        small[..k].copy_from_slice(&run[..k]);
+                        self.merge_compact_general::<16>(g, &mut small, k, out);
+                    } else {
+                        self.merge_compact_general::<N>(g, run, k, out);
+                    }
+                }
+            },
+        }
+    }
+
+    #[inline]
+    fn merge_compact_codes<const N: usize>(
+        &self,
+        rc: &RankCodedStorage,
+        ids: &mut [u32; N],
+        n: usize,
+        out: &mut Vec<u32>,
+    ) {
+        let mut next = [0u8; N];
+        let mut prev = [0u8; N];
+        for i in 0..n {
+            next[i] = (i + 1) as u8;
+            prev[i] = (i as u8).wrapping_sub(1);
+        }
+        if N <= 16 {
+            let mut codes = [NO_CODE; N];
+            for i in 0..n - 1 {
+                codes[i] = rc.lookup(ids[i], ids[i + 1]);
             }
-            if best_key == u64::MAX {
-                break;
+            loop {
+                let mut best = NO_CODE;
+                let mut i = 0usize;
+                for (j, &c) in codes[..n - 1].iter().enumerate() {
+                    if c < best {
+                        best = c;
+                        i = j;
+                    }
+                }
+                if best == NO_CODE {
+                    break;
+                }
+                let product = best >> RANK_SUB_BITS;
+                let dead = next[i] as usize;
+                let new_right = next[dead] as usize;
+                let left = prev[i] as usize;
+                if new_right < n {
+                    rc.prefetch(product, ids[new_right]);
+                }
+                if left < n {
+                    rc.prefetch(ids[left], product);
+                }
+                ids[i] = product;
+                next[i] = new_right as u8;
+                codes[dead] = NO_CODE;
+                codes[i] = if new_right < n {
+                    prev[new_right] = i as u8;
+                    rc.lookup(product, ids[new_right])
+                } else {
+                    NO_CODE
+                };
+                if left < n {
+                    codes[left] = rc.lookup(ids[left], product);
+                }
             }
-            let best = best_key as u32 as usize;
+        } else {
+            let mut keys = [u32::MAX; N];
+            for i in 0..n - 1 {
+                let c = rc.lookup(ids[i], ids[i + 1]);
+                if c != NO_CODE {
+                    keys[i] = (c << SMALL_KEY_BITS) | i as u32;
+                }
+            }
+            let mut best = min_key_u32(&keys, n - 1);
+            while best != u32::MAX {
+                let i = (best & SMALL_KEY_MASK) as usize;
+                let product = best >> (SMALL_KEY_BITS + RANK_SUB_BITS);
+                let dead = next[i] as usize;
+                let new_right = next[dead] as usize;
+                let left = prev[i] as usize;
+                if new_right < n {
+                    rc.prefetch(product, ids[new_right]);
+                }
+                if left < n {
+                    rc.prefetch(ids[left], product);
+                }
+                ids[i] = product;
+                next[i] = new_right as u8;
+                keys[dead] = u32::MAX;
+                keys[i] = u32::MAX;
+                if left < n {
+                    keys[left] = u32::MAX;
+                }
+                let others = min_key_u32(&keys, n - 1);
+                let ki = if new_right < n {
+                    prev[new_right] = i as u8;
+                    let c = rc.lookup(product, ids[new_right]);
+                    if c == NO_CODE {
+                        u32::MAX
+                    } else {
+                        (c << SMALL_KEY_BITS) | i as u32
+                    }
+                } else {
+                    u32::MAX
+                };
+                keys[i] = ki;
+                let mut kl = u32::MAX;
+                if left < n {
+                    let c = rc.lookup(ids[left], product);
+                    if c != NO_CODE {
+                        kl = (c << SMALL_KEY_BITS) | left as u32;
+                    }
+                    keys[left] = kl;
+                }
+                best = others.min(ki).min(kl);
+            }
+        }
+        self.emit_compact_chain(ids, &next, n, out);
+    }
 
-            symbols[best] = merged[best];
-            let dead = next[best] as usize;
-            let right = next[dead] as usize;
-            next[best] = right as u8;
-            keys[dead] = u64::MAX;
-
-            if right < n {
-                prev[right] = best as u8;
-                if let Some((rank, id)) = self.merge_adj.get(symbols[best], symbols[right]) {
-                    keys[best] = (rank as u64) << 32 | best as u64;
-                    merged[best] = id;
+    #[inline]
+    fn merge_compact_general<const N: usize>(
+        &self,
+        g: &GeneralStorage,
+        ids: &mut [u32; N],
+        n: usize,
+        out: &mut Vec<u32>,
+    ) {
+        let mut next = [0u8; N];
+        let mut prev = [0u8; N];
+        // Pack `(rank << 32) | pos`: `pos < N <= 128 < u32::MAX`, so `u64::MAX` stays disjoint even for `rank == u32::MAX`.
+        let mut keys = [u64::MAX; N];
+        let mut merged = [0u32; N];
+        for i in 0..n {
+            next[i] = (i + 1) as u8;
+            prev[i] = (i as u8).wrapping_sub(1);
+        }
+        for i in 0..n - 1 {
+            let val = g.lookup(ids[i], ids[i + 1]);
+            if val != NO_MERGE_VAL {
+                keys[i] = (val & 0xffff_ffff_0000_0000) | i as u64;
+                merged[i] = val as u32;
+            }
+        }
+        if N <= 16 {
+            loop {
+                let mut best_key = u64::MAX;
+                for &k in &keys[..n - 1] {
+                    best_key = best_key.min(k);
+                }
+                if best_key == u64::MAX {
+                    break;
+                }
+                let best = best_key as u32 as usize;
+                let product = merged[best];
+                let dead = next[best] as usize;
+                let right = next[dead] as usize;
+                let left = prev[best] as usize;
+                if right < n {
+                    g.prefetch(product, ids[right]);
+                }
+                if left < n {
+                    g.prefetch(ids[left], product);
+                }
+                ids[best] = product;
+                next[best] = right as u8;
+                keys[dead] = u64::MAX;
+                if right < n {
+                    prev[right] = best as u8;
+                    let val = g.lookup(product, ids[right]);
+                    if val != NO_MERGE_VAL {
+                        keys[best] = (val & 0xffff_ffff_0000_0000) | best as u64;
+                        merged[best] = val as u32;
+                    } else {
+                        keys[best] = u64::MAX;
+                    }
                 } else {
                     keys[best] = u64::MAX;
                 }
-            } else {
-                keys[best] = u64::MAX;
-            }
-
-            let left = prev[best] as usize;
-            if left < n {
-                if let Some((rank, id)) = self.merge_adj.get(symbols[left], symbols[best]) {
-                    keys[left] = (rank as u64) << 32 | left as u64;
-                    merged[left] = id;
-                } else {
-                    keys[left] = u64::MAX;
+                if left < n {
+                    let val = g.lookup(ids[left], product);
+                    if val != NO_MERGE_VAL {
+                        keys[left] = (val & 0xffff_ffff_0000_0000) | left as u64;
+                        merged[left] = val as u32;
+                    } else {
+                        keys[left] = u64::MAX;
+                    }
                 }
             }
+        } else {
+            let mut best_key = min_key_u64(&keys, n - 1);
+            while best_key != u64::MAX {
+                let best = best_key as u32 as usize;
+                let product = merged[best];
+                let dead = next[best] as usize;
+                let right = next[dead] as usize;
+                let left = prev[best] as usize;
+                if right < n {
+                    g.prefetch(product, ids[right]);
+                }
+                if left < n {
+                    g.prefetch(ids[left], product);
+                }
+                ids[best] = product;
+                next[best] = right as u8;
+                keys[dead] = u64::MAX;
+                keys[best] = u64::MAX;
+                if left < n {
+                    keys[left] = u64::MAX;
+                }
+                let others = min_key_u64(&keys, n - 1);
+                let mut kb = u64::MAX;
+                if right < n {
+                    prev[right] = best as u8;
+                    let val = g.lookup(product, ids[right]);
+                    if val != NO_MERGE_VAL {
+                        kb = (val & 0xffff_ffff_0000_0000) | best as u64;
+                        merged[best] = val as u32;
+                    }
+                }
+                keys[best] = kb;
+                let mut kl = u64::MAX;
+                if left < n {
+                    let val = g.lookup(ids[left], product);
+                    if val != NO_MERGE_VAL {
+                        kl = (val & 0xffff_ffff_0000_0000) | left as u64;
+                        merged[left] = val as u32;
+                    }
+                    keys[left] = kl;
+                }
+                best_key = others.min(kb).min(kl);
+            }
         }
-
-        let mut i = 0;
-        while i < n {
-            out.push(symbols[i]);
-            i = next[i] as usize;
-        }
+        self.emit_compact_chain(ids, &next, n, out);
     }
 
     fn merge_all_encoded_into(&self, input: &str, out: &mut Vec<u32>) -> Result<()> {
         if input.is_empty() {
             return Ok(());
         }
+        if self.merges.is_empty() {
+            return self.for_each_initial_token(input, |id| out.push(id));
+        }
 
         // Each UTF-8 char emits at most its byte length in tokens (1 on vocab hit, 1..=4 on
-        // byte fallback), so `<= 31` bytes always fits in the stack short-merge path.
-        if input.len() <= 31 {
-            let mut initial = [0u32; 31];
+        // byte fallback), so `<= 32` bytes always fits in the 32-token stack path.
+        if input.len() <= 32 {
+            let mut initial = [0u32; 32];
             let mut len = 0usize;
             self.for_each_initial_token(input, |id| {
-                // SAFETY: total emitted tokens <= input.len() <= 31 == initial.len().
+                // SAFETY: total emitted tokens <= input.len() <= 32 == initial.len().
                 unsafe { *initial.get_unchecked_mut(len) = id };
                 len += 1;
             })?;
@@ -2572,25 +2561,24 @@ impl Bpe {
             return Ok(());
         }
 
-        // Multi-byte UTF-8 pieces up to 124 bytes can still yield <= 31 initial tokens
-        // (e.g. CJK or `"▁"` + 29 ASCII chars). Collect up to 31 + 4 tokens before spilling.
-        let mut spill_buf = [0u32; 35];
+        // Pieces up to 512 bytes can still yield <= 128 initial tokens (e.g. CJK or Gemma prose).
+        let mut spill_buf = [0u32; SMALL_MERGE_MAX + 4];
         let mut spill_len = 0usize;
         let mut rest = input;
-        if input.len() <= 124 {
+        if input.len() <= SMALL_MERGE_MAX * 4 {
             for (offset, ch) in input.char_indices() {
                 self.emit_initial_char_tokens(ch, |id| {
-                    // SAFETY: loop breaks once `spill_len >= 32` and one char emits at most 4
-                    // tokens, so `spill_len < 31 + 4 == 35 == spill_buf.len()`.
+                    // SAFETY: loop breaks once `spill_len > SMALL_MERGE_MAX` and one char emits
+                    // at most 4 tokens, so `spill_len < SMALL_MERGE_MAX + 4 == spill_buf.len()`.
                     unsafe { *spill_buf.get_unchecked_mut(spill_len) = id };
                     spill_len += 1;
                 })?;
-                if spill_len >= 32 {
+                if spill_len > SMALL_MERGE_MAX {
                     rest = &input[offset + ch.len_utf8()..];
                     break;
                 }
             }
-            if spill_len < 32 {
+            if spill_len <= SMALL_MERGE_MAX {
                 self.merge_initial_encoded_short(&spill_buf[..spill_len], out);
                 return Ok(());
             }
@@ -2599,46 +2587,331 @@ impl Bpe {
         TL_ENCODED_MERGE_SCRATCH.with(|s| {
             let mut scratch = s.borrow_mut();
             scratch.symbols.clear();
-            scratch.merge_candidates.clear();
-            scratch.heap.clear();
-
+            let mut push_ext = |ext: TokenId, scratch: &mut EncodedMergeScratch| {
+                let c = self.merges.compact_id(ext);
+                if c == INVALID_TOKEN {
+                    self.flush_encoded_heap_run(scratch, out);
+                    out.push(ext);
+                } else {
+                    scratch.push_encoded_symbol(c);
+                }
+            };
             for &id in &spill_buf[..spill_len] {
-                scratch.push_encoded_symbol(id);
+                push_ext(id, &mut scratch);
             }
-            self.for_each_initial_token(rest, |id| scratch.push_encoded_symbol(id))?;
-
-            let n = scratch.symbols.len();
-            if n == 1 {
-                out.push(scratch.symbols[0].c);
-                return Ok(());
-            }
-
-            self.init_merge_heap(&mut scratch, n);
-            self.run_encoded_merge_loop(&mut scratch, out);
+            self.for_each_initial_token(rest, |id| push_ext(id, &mut scratch))?;
+            self.flush_encoded_heap_run(&mut scratch, out);
             Ok(())
         })
+    }
+
+    fn flush_encoded_heap_run(&self, scratch: &mut EncodedMergeScratch, out: &mut Vec<u32>) {
+        let n = scratch.symbols.len();
+        if n == 0 {
+            return;
+        }
+        if n == 1 {
+            out.push(self.merges.unmap_id(scratch.symbols[0].c));
+            scratch.symbols.clear();
+            return;
+        }
+        scratch.merge_candidates.clear();
+        scratch.heap.clear();
+        self.init_merge_heap(scratch, n);
+        self.run_encoded_merge_loop(scratch, out);
+        scratch.symbols.clear();
     }
 
     fn merge_all_raw_into(&self, raw_input: &str, out: &mut Vec<u32>) -> Result<()> {
         if raw_input.is_empty() {
             return Ok(());
         }
-        if !self.byte_fallback && (2..=15).contains(&raw_input.len()) {
-            return if self.ranked_merges {
-                self.merge_short_raw_into::<16, true>(raw_input.as_bytes(), out)
-            } else {
-                self.merge_short_raw_into::<16, false>(raw_input.as_bytes(), out)
-            };
+        let bytes = raw_input.as_bytes();
+        if self.merges.is_empty() {
+            for &byte in bytes {
+                let id = self.byte_to_initial_token[byte as usize];
+                if id == INVALID_TOKEN {
+                    return Err(format!("byte 0x{byte:02x} has no token in vocabulary"));
+                }
+                out.push(id);
+            }
+            return Ok(());
         }
-        if (!self.dense_merge.is_empty() || !self.dense_ranked_merge.is_empty())
-            && (16..=31).contains(&raw_input.len())
-        {
-            return if self.ranked_merges {
-                self.merge_short_raw_into::<32, true>(raw_input.as_bytes(), out)
-            } else {
-                self.merge_short_raw_into::<32, false>(raw_input.as_bytes(), out)
-            };
+        if !self.byte_fallback {
+            let n = bytes.len();
+            if n == 1 {
+                let id = self.byte_to_initial_token[bytes[0] as usize];
+                if id == INVALID_TOKEN {
+                    return Err(format!(
+                        "byte 0x{:02x} has no token in vocabulary",
+                        bytes[0]
+                    ));
+                }
+                out.push(id);
+                return Ok(());
+            }
+            if n <= 16 {
+                return self.merge_short_raw_into::<16>(bytes, out);
+            }
+            if n <= 32 {
+                return self.merge_short_raw_into::<32>(bytes, out);
+            }
+            if n <= SMALL_MERGE_MAX {
+                return self.merge_short_raw_into::<SMALL_MERGE_MAX>(bytes, out);
+            }
         }
+        self.merge_raw_heap_into(bytes, out)
+    }
+
+    #[inline]
+    fn merge_short_raw_into<const N: usize>(&self, bytes: &[u8], out: &mut Vec<u32>) -> Result<()> {
+        let n = bytes.len();
+        debug_assert!((2..=N).contains(&n));
+        let byte_compact = self.merges.byte_compact();
+        let mut ids = [0u32; N];
+        for (i, &byte) in bytes.iter().enumerate() {
+            let c = byte_compact[byte as usize];
+            if c == INVALID_TOKEN {
+                return Err(format!("byte 0x{byte:02x} has no token in vocabulary"));
+            }
+            ids[i] = c;
+        }
+        match self.merges.storage() {
+            MergeStorage::RankCoded(rc) => {
+                self.merge_short_raw_codes::<N>(rc, &mut ids, bytes, out)
+            }
+            MergeStorage::General(g) => self.merge_short_raw_general::<N>(g, &mut ids, bytes, out),
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn merge_short_raw_codes<const N: usize>(
+        &self,
+        rc: &RankCodedStorage,
+        ids: &mut [u32; N],
+        bytes: &[u8],
+        out: &mut Vec<u32>,
+    ) {
+        let n = bytes.len();
+        let mut next = [0u8; N];
+        let mut prev = [0u8; N];
+        for i in 0..n {
+            next[i] = (i + 1) as u8;
+            prev[i] = (i as u8).wrapping_sub(1);
+        }
+        if N <= 16 {
+            let mut codes = [NO_CODE; N];
+            for i in 0..n - 1 {
+                codes[i] = rc.byte_pair_code(bytes[i], bytes[i + 1]);
+            }
+            loop {
+                let mut best = NO_CODE;
+                let mut i = 0usize;
+                for (j, &c) in codes[..n - 1].iter().enumerate() {
+                    if c < best {
+                        best = c;
+                        i = j;
+                    }
+                }
+                if best == NO_CODE {
+                    break;
+                }
+                let product = best >> RANK_SUB_BITS;
+                let dead = next[i] as usize;
+                let new_right = next[dead] as usize;
+                let left = prev[i] as usize;
+                if new_right < n {
+                    rc.prefetch(product, ids[new_right]);
+                }
+                if left < n {
+                    rc.prefetch(ids[left], product);
+                }
+                ids[i] = product;
+                next[i] = new_right as u8;
+                codes[dead] = NO_CODE;
+                codes[i] = if new_right < n {
+                    prev[new_right] = i as u8;
+                    rc.lookup(product, ids[new_right])
+                } else {
+                    NO_CODE
+                };
+                if left < n {
+                    codes[left] = rc.lookup(ids[left], product);
+                }
+            }
+        } else {
+            let mut keys = [u32::MAX; N];
+            for i in 0..n - 1 {
+                let c = rc.byte_pair_code(bytes[i], bytes[i + 1]);
+                if c != NO_CODE {
+                    keys[i] = (c << SMALL_KEY_BITS) | i as u32;
+                }
+            }
+            let mut best = min_key_u32(&keys, n - 1);
+            while best != u32::MAX {
+                let i = (best & SMALL_KEY_MASK) as usize;
+                let product = best >> (SMALL_KEY_BITS + RANK_SUB_BITS);
+                let dead = next[i] as usize;
+                let new_right = next[dead] as usize;
+                let left = prev[i] as usize;
+                if new_right < n {
+                    rc.prefetch(product, ids[new_right]);
+                }
+                if left < n {
+                    rc.prefetch(ids[left], product);
+                }
+                ids[i] = product;
+                next[i] = new_right as u8;
+                keys[dead] = u32::MAX;
+                keys[i] = u32::MAX;
+                if left < n {
+                    keys[left] = u32::MAX;
+                }
+                let others = min_key_u32(&keys, n - 1);
+                let ki = if new_right < n {
+                    prev[new_right] = i as u8;
+                    let c = rc.lookup(product, ids[new_right]);
+                    if c == NO_CODE {
+                        u32::MAX
+                    } else {
+                        (c << SMALL_KEY_BITS) | i as u32
+                    }
+                } else {
+                    u32::MAX
+                };
+                keys[i] = ki;
+                let mut kl = u32::MAX;
+                if left < n {
+                    let c = rc.lookup(ids[left], product);
+                    if c != NO_CODE {
+                        kl = (c << SMALL_KEY_BITS) | left as u32;
+                    }
+                    keys[left] = kl;
+                }
+                best = others.min(ki).min(kl);
+            }
+        }
+        self.emit_compact_chain(ids, &next, n, out);
+    }
+
+    #[inline]
+    fn merge_short_raw_general<const N: usize>(
+        &self,
+        g: &GeneralStorage,
+        ids: &mut [u32; N],
+        bytes: &[u8],
+        out: &mut Vec<u32>,
+    ) {
+        let n = bytes.len();
+        let mut next = [0u8; N];
+        let mut prev = [0u8; N];
+        let mut keys = [u64::MAX; N];
+        let mut merged = [0u32; N];
+        for i in 0..n {
+            next[i] = (i + 1) as u8;
+            prev[i] = (i as u8).wrapping_sub(1);
+        }
+        for i in 0..n - 1 {
+            let val = g.byte_pair_initial(bytes[i], bytes[i + 1]);
+            if val != NO_MERGE_VAL {
+                keys[i] = (val & 0xffff_ffff_0000_0000) | i as u64;
+                merged[i] = val as u32;
+            }
+        }
+        if N <= 16 {
+            loop {
+                let mut best_key = u64::MAX;
+                for &k in &keys[..n - 1] {
+                    best_key = best_key.min(k);
+                }
+                if best_key == u64::MAX {
+                    break;
+                }
+                let best = best_key as u32 as usize;
+                let product = merged[best];
+                let dead = next[best] as usize;
+                let right = next[dead] as usize;
+                let left = prev[best] as usize;
+                if right < n {
+                    g.prefetch(product, ids[right]);
+                }
+                if left < n {
+                    g.prefetch(ids[left], product);
+                }
+                ids[best] = product;
+                next[best] = right as u8;
+                keys[dead] = u64::MAX;
+                if right < n {
+                    prev[right] = best as u8;
+                    let val = g.lookup(product, ids[right]);
+                    if val != NO_MERGE_VAL {
+                        keys[best] = (val & 0xffff_ffff_0000_0000) | best as u64;
+                        merged[best] = val as u32;
+                    } else {
+                        keys[best] = u64::MAX;
+                    }
+                } else {
+                    keys[best] = u64::MAX;
+                }
+                if left < n {
+                    let val = g.lookup(ids[left], product);
+                    if val != NO_MERGE_VAL {
+                        keys[left] = (val & 0xffff_ffff_0000_0000) | left as u64;
+                        merged[left] = val as u32;
+                    } else {
+                        keys[left] = u64::MAX;
+                    }
+                }
+            }
+        } else {
+            let mut best_key = min_key_u64(&keys, n - 1);
+            while best_key != u64::MAX {
+                let best = best_key as u32 as usize;
+                let product = merged[best];
+                let dead = next[best] as usize;
+                let right = next[dead] as usize;
+                let left = prev[best] as usize;
+                if right < n {
+                    g.prefetch(product, ids[right]);
+                }
+                if left < n {
+                    g.prefetch(ids[left], product);
+                }
+                ids[best] = product;
+                next[best] = right as u8;
+                keys[dead] = u64::MAX;
+                keys[best] = u64::MAX;
+                if left < n {
+                    keys[left] = u64::MAX;
+                }
+                let others = min_key_u64(&keys, n - 1);
+                let mut kb = u64::MAX;
+                if right < n {
+                    prev[right] = best as u8;
+                    let val = g.lookup(product, ids[right]);
+                    if val != NO_MERGE_VAL {
+                        kb = (val & 0xffff_ffff_0000_0000) | best as u64;
+                        merged[best] = val as u32;
+                    }
+                }
+                keys[best] = kb;
+                let mut kl = u64::MAX;
+                if left < n {
+                    let val = g.lookup(ids[left], product);
+                    if val != NO_MERGE_VAL {
+                        kl = (val & 0xffff_ffff_0000_0000) | left as u64;
+                        merged[left] = val as u32;
+                    }
+                    keys[left] = kl;
+                }
+                best_key = others.min(kb).min(kl);
+            }
+        }
+        self.emit_compact_chain(ids, &next, n, out);
+    }
+
+    fn merge_raw_heap_into(&self, bytes: &[u8], out: &mut Vec<u32>) -> Result<()> {
         TL_MERGE_SCRATCH.with(|s| {
             let mut scratch = s.borrow_mut();
             scratch.symbols.clear();
@@ -2646,172 +2919,114 @@ impl Bpe {
             scratch.heap.clear();
             scratch.heap_buf.clear();
 
-            let bytes = raw_input.as_bytes();
-            let n = bytes.len();
-            scratch.symbols.reserve(n);
-            scratch.merge_candidates.reserve(n);
-            let mut prev_byte = 0u8;
-            for (i, &byte) in bytes.iter().enumerate() {
-                let id = self.byte_to_initial_token[byte as usize];
-                if id == INVALID_TOKEN {
-                    return Err(format!("byte 0x{byte:02x} has no token in vocabulary"));
-                }
-                scratch.symbols.push(MergeSymbol {
-                    c: id,
-                    prev: if i == 0 { -1 } else { (i - 1) as i32 },
-                    next: if i == n - 1 { -1 } else { (i + 1) as i32 },
-                });
-                if i > 0 {
-                    // SAFETY: two bytes index the complete 256-by-256 initial-pair table.
-                    let (rank, new_id) = unsafe {
-                        *self
-                            .byte_pair_initial
-                            .get_unchecked(prev_byte as usize * 256 + byte as usize)
-                    };
-                    scratch
-                        .merge_candidates
-                        .push(pack_merge_candidate(rank, new_id));
-                    if new_id != INVALID_TOKEN {
-                        scratch
-                            .heap_buf
-                            .push(Reverse(MergeEntry::new(rank, (i - 1) as u32)));
+            if !self.byte_fallback {
+                let byte_compact = self.merges.byte_compact();
+                let n = bytes.len();
+                scratch.symbols.reserve(n);
+                scratch.merge_candidates.reserve(n);
+                let mut prev_byte = 0u8;
+                for (i, &byte) in bytes.iter().enumerate() {
+                    let c = byte_compact[byte as usize];
+                    if c == INVALID_TOKEN {
+                        return Err(format!("byte 0x{byte:02x} has no token in vocabulary"));
                     }
+                    scratch.symbols.push(MergeSymbol {
+                        c,
+                        prev: if i == 0 { -1 } else { (i - 1) as i32 },
+                        next: if i == n - 1 { -1 } else { (i + 1) as i32 },
+                    });
+                    if i > 0 {
+                        let candidate = match self.merges.storage() {
+                            MergeStorage::RankCoded(rc) => {
+                                let code = rc.byte_pair_code(prev_byte, byte);
+                                if code == NO_CODE {
+                                    NO_MERGE_CANDIDATE
+                                } else {
+                                    ((code as u64) << 32) | (code >> RANK_SUB_BITS) as u64
+                                }
+                            }
+                            MergeStorage::General(g) => g.byte_pair_initial(prev_byte, byte),
+                        };
+                        scratch.merge_candidates.push(candidate);
+                        if candidate != NO_MERGE_CANDIDATE {
+                            scratch.heap_buf.push(Reverse(MergeEntry::new(
+                                (candidate >> 32) as u32,
+                                (i - 1) as u32,
+                            )));
+                        }
+                    }
+                    prev_byte = byte;
                 }
-                prev_byte = byte;
-            }
-
-            if n == 1 {
-                out.push(scratch.symbols[0].c);
+                if n == 1 {
+                    out.push(self.merges.unmap_id(scratch.symbols[0].c));
+                    return Ok(());
+                }
+                scratch.merge_candidates.push(NO_MERGE_CANDIDATE);
+                let mut tmp = std::mem::take(&mut scratch.heap_buf);
+                scratch.heap.extend(tmp.drain(..));
+                scratch.heap_buf = tmp;
+                self.run_merge_loop(&mut scratch, out);
                 return Ok(());
             }
-            scratch.merge_candidates.push(NO_MERGE_CANDIDATE);
 
-            let mut tmp = std::mem::take(&mut scratch.heap_buf);
-            scratch.heap.extend(tmp.drain(..));
-            scratch.heap_buf = tmp;
+            // `byte_fallback` raw path: split at any initial token without a compact ID.
+            let flush_raw_run = |scratch: &mut MergeScratch, out: &mut Vec<u32>| {
+                let n = scratch.symbols.len();
+                if n == 0 {
+                    return;
+                }
+                if n == 1 {
+                    out.push(self.merges.unmap_id(scratch.symbols[0].c));
+                    scratch.symbols.clear();
+                    return;
+                }
+                scratch.merge_candidates.clear();
+                scratch.merge_candidates.reserve(n);
+                scratch.heap.clear();
+                scratch.heap_buf.clear();
+                for i in 0..n - 1 {
+                    let candidate = self
+                        .merges
+                        .lookup_compact_priority(scratch.symbols[i].c, scratch.symbols[i + 1].c);
+                    scratch.merge_candidates.push(candidate);
+                    if candidate != NO_MERGE_CANDIDATE {
+                        scratch
+                            .heap_buf
+                            .push(Reverse(MergeEntry::new((candidate >> 32) as u32, i as u32)));
+                    }
+                }
+                scratch.merge_candidates.push(NO_MERGE_CANDIDATE);
+                let mut tmp = std::mem::take(&mut scratch.heap_buf);
+                scratch.heap.extend(tmp.drain(..));
+                scratch.heap_buf = tmp;
+                self.run_merge_loop(scratch, out);
+                scratch.symbols.clear();
+            };
 
-            self.run_merge_loop(&mut scratch, out);
-
+            for &byte in bytes {
+                let ext = self.byte_to_initial_token[byte as usize];
+                if ext == INVALID_TOKEN {
+                    return Err(format!("byte 0x{byte:02x} has no token in vocabulary"));
+                }
+                let c = self.merges.compact_id(ext);
+                if c == INVALID_TOKEN {
+                    flush_raw_run(&mut scratch, out);
+                    out.push(ext);
+                } else {
+                    let index = scratch.symbols.len() as i32;
+                    if let Some(previous) = scratch.symbols.last_mut() {
+                        previous.next = index;
+                    }
+                    scratch.symbols.push(MergeSymbol {
+                        c,
+                        prev: index - 1,
+                        next: -1,
+                    });
+                }
+            }
+            flush_raw_run(&mut scratch, out);
             Ok(())
         })
-    }
-
-    #[inline]
-    fn merge_short_raw_into<const CAPACITY: usize, const RANKED: bool>(
-        &self,
-        bytes: &[u8],
-        out: &mut Vec<u32>,
-    ) -> Result<()> {
-        let n = bytes.len();
-        debug_assert!((2..CAPACITY).contains(&n));
-
-        let mut symbols = [0u32; CAPACITY];
-        let mut next = [0u8; CAPACITY];
-        let mut prev = [0u8; CAPACITY];
-        let mut ranks = [u32::MAX; CAPACITY];
-        let mut merged = [0u32; CAPACITY];
-
-        for (i, &byte) in bytes.iter().enumerate() {
-            let id = self.byte_to_initial_token[byte as usize];
-            if id == INVALID_TOKEN {
-                return Err(format!("byte 0x{byte:02x} has no token in vocabulary"));
-            }
-            symbols[i] = id;
-            next[i] = (i + 1) as u8;
-            prev[i] = (i as u8).wrapping_sub(1);
-            if i > 0 {
-                // SAFETY: two bytes index the complete 256-by-256 initial-pair table.
-                let pair = unsafe {
-                    *self
-                        .byte_pair_initial
-                        .get_unchecked(bytes[i - 1] as usize * 256 + byte as usize)
-                };
-                ranks[i - 1] = if RANKED && pair.0 != u32::MAX {
-                    pair.1
-                } else {
-                    pair.0
-                };
-                if !RANKED {
-                    merged[i - 1] = pair.1;
-                }
-            }
-        }
-
-        loop {
-            let mut best_rank = u32::MAX;
-            let mut best = 0;
-            for (i, &rank) in ranks[..n - 1].iter().enumerate() {
-                if rank < best_rank {
-                    best_rank = rank;
-                    best = i;
-                }
-            }
-            if best_rank == u32::MAX {
-                break;
-            }
-
-            symbols[best] = if RANKED { best_rank } else { merged[best] };
-            let dead = next[best] as usize;
-            let right = next[dead] as usize;
-            next[best] = right as u8;
-            ranks[dead] = u32::MAX;
-
-            if right < n {
-                prev[right] = best as u8;
-                if let Some((rank, id)) =
-                    self.short_merge_lookup::<RANKED>(symbols[best], symbols[right])
-                {
-                    ranks[best] = if RANKED { id } else { rank };
-                    if !RANKED {
-                        merged[best] = id;
-                    }
-                } else {
-                    ranks[best] = u32::MAX;
-                }
-            } else {
-                ranks[best] = u32::MAX;
-            }
-
-            let left = prev[best] as usize;
-            if left < n {
-                if let Some((rank, id)) =
-                    self.short_merge_lookup::<RANKED>(symbols[left], symbols[best])
-                {
-                    ranks[left] = if RANKED { id } else { rank };
-                    if !RANKED {
-                        merged[left] = id;
-                    }
-                } else {
-                    ranks[left] = u32::MAX;
-                }
-            }
-        }
-
-        let mut i = 0;
-        while i < n {
-            out.push(symbols[i]);
-            i = next[i] as usize;
-        }
-        Ok(())
-    }
-
-    #[inline(always)]
-    fn short_merge_lookup<const RANKED: bool>(&self, left: u32, right: u32) -> Option<(u32, u32)> {
-        if RANKED && !self.dense_ranked_merge.is_empty() {
-            let limit = 1 << self.dense_ranked_bits;
-            if left < limit && right < limit {
-                let index = (left << self.dense_ranked_bits | right) as usize;
-                // SAFETY: both endpoints are below limit, and construction allocates limit * limit entries.
-                let id = unsafe { *self.dense_ranked_merge.get_unchecked(index) };
-                return (id != u32::MAX).then_some((id, id));
-            }
-        }
-        if !self.dense_merge.is_empty() && left < DENSE_MERGE_LIMIT && right < DENSE_MERGE_LIMIT {
-            let index = (left << DENSE_MERGE_BITS | right) as usize;
-            let packed = unsafe { *self.dense_merge.get_unchecked(index) };
-            return (packed != u64::MAX).then_some(((packed >> 32) as u32, packed as u32));
-        }
-        self.merge_adj.get(left, right)
     }
 
     #[inline(always)]
@@ -2824,16 +3039,10 @@ impl Bpe {
             // SAFETY: `i + 1 < n == symbols.len()`.
             let left = unsafe { symbols.get_unchecked(i) }.c;
             let right = unsafe { symbols.get_unchecked(i + 1) }.c;
-            match self.merge_adj.get(left, right) {
-                Some((rank, new_id)) => {
-                    candidates.push(pack_merge_candidate(rank, new_id));
-                    Some(Reverse(MergeEntry::new(rank, i as u32)))
-                }
-                None => {
-                    candidates.push(NO_MERGE_CANDIDATE);
-                    None
-                }
-            }
+            let candidate = self.merges.lookup_compact_priority(left, right);
+            candidates.push(candidate);
+            (candidate != NO_MERGE_CANDIDATE)
+                .then(|| Reverse(MergeEntry::new((candidate >> 32) as u32, i as u32)))
         }));
         candidates.push(NO_MERGE_CANDIDATE);
     }
@@ -3282,14 +3491,9 @@ impl Clone for Bpe {
             byte_to_initial_token: self.byte_to_initial_token,
             byte_fallback_token_ids: self.byte_fallback_token_ids,
             single_char_token: self.single_char_token,
-            ranked_merge_map: self.ranked_merge_map.clone(),
-            byte_pair_initial: self.byte_pair_initial.clone(),
-            dense_merge: self.dense_merge.clone(),
-            dense_ranked_merge: self.dense_ranked_merge.clone(),
-            dense_ranked_bits: self.dense_ranked_bits,
+            merges: self.merges.clone(),
             ranked_merges: self.ranked_merges,
             fused_cache_seeds: self.fused_cache_seeds.clone(),
-            merge_adj: self.merge_adj.clone(),
             ignore_merges: self.ignore_merges,
             byte_fallback: self.byte_fallback,
             bigram_bridge_table: self.bigram_bridge_table.clone(),
@@ -3301,7 +3505,7 @@ impl fmt::Debug for Bpe {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Bpe")
             .field("vocab_size", &self.token_lens.len())
-            .field("merges", &self.ranked_merge_map.len())
+            .field("merges", &self.merges.len())
             .finish()
     }
 }
@@ -3309,7 +3513,7 @@ impl fmt::Debug for Bpe {
 impl PartialEq for Bpe {
     fn eq(&self, other: &Self) -> bool {
         self.matcher == other.matcher
-            && self.ranked_merge_map == other.ranked_merge_map
+            && self.merges == other.merges
             && self.unmerge_map == other.unmerge_map
             // Equal compact-length sentinels can hide different original token lengths.
             && (0..self.packed_vocabulary.len())
@@ -3322,6 +3526,7 @@ impl PartialEq for Bpe {
 
 mod encode;
 mod huge_page_buf;
+mod merges;
 mod snapshot;
 
 pub(crate) use snapshot::NativeBpeTables;
@@ -3893,14 +4098,16 @@ mod tests {
             return Ok(());
         }
         let mut scratch = EncodedMergeScratch::default();
-        bpe.for_each_initial_token(input, |id| scratch.push_encoded_symbol(id))?;
-        let n = scratch.symbols.len();
-        if n == 1 {
-            out.push(scratch.symbols[0].c);
-            return Ok(());
-        }
-        bpe.init_merge_heap(&mut scratch, n);
-        bpe.run_encoded_merge_loop(&mut scratch, out);
+        bpe.for_each_initial_token(input, |ext| {
+            let c = bpe.merges.compact_id(ext);
+            if c == INVALID_TOKEN {
+                bpe.flush_encoded_heap_run(&mut scratch, out);
+                out.push(ext);
+            } else {
+                scratch.push_encoded_symbol(c);
+            }
+        })?;
+        bpe.flush_encoded_heap_run(&mut scratch, out);
         Ok(())
     }
 
@@ -4088,25 +4295,30 @@ mod tests {
                 merge_all_encoded_heap_into(&bpe, &input, &mut heap).unwrap();
                 assert_eq!(fast, heap, "len={len} seed={seed} input={input:?}");
 
-                // Directly exercise both `<16>` and `<32>` stack specialisations.
+                // Directly exercise `<16>`, `<32>`, and `<128>` stack specialisations.
                 let mut initial = Vec::new();
                 bpe.for_each_initial_token(&input, |id| initial.push(id))
                     .unwrap();
-                if (2..16).contains(&initial.len()) {
+                if (2..=16).contains(&initial.len()) {
                     let mut short16 = Vec::new();
-                    bpe.merge_short_encoded_into::<16>(&initial, &mut short16);
+                    bpe.merge_encoded_runs::<16>(&initial, &mut short16);
                     assert_eq!(short16, heap, "short16 len={len} seed={seed}");
                 }
-                if (2..32).contains(&initial.len()) {
+                if (2..=32).contains(&initial.len()) {
                     let mut short32 = Vec::new();
-                    bpe.merge_short_encoded_into::<32>(&initial, &mut short32);
+                    bpe.merge_encoded_runs::<32>(&initial, &mut short32);
                     assert_eq!(short32, heap, "short32 len={len} seed={seed}");
+                }
+                if (2..=SMALL_MERGE_MAX).contains(&initial.len()) {
+                    let mut short128 = Vec::new();
+                    bpe.merge_encoded_runs::<SMALL_MERGE_MAX>(&initial, &mut short128);
+                    assert_eq!(short128, heap, "short128 len={len} seed={seed}");
                 }
             }
         }
 
-        // Explicitly cover the 32..=124 byte window: <=31 tokens (stack) and >=32 tokens (spill).
-        for char_count in [11, 20, 31, 32, 33, 42] {
+        // Explicitly cover stack/spill boundaries (32, 128, 129+ tokens).
+        for char_count in [11, 20, 31, 32, 33, 42, 127, 128, 129, 140] {
             let cjk = "中".repeat(char_count);
             assert!(cjk.len() >= 33);
             let mut fast = Vec::new();
@@ -4114,6 +4326,83 @@ mod tests {
             let mut heap = Vec::new();
             merge_all_encoded_heap_into(&bpe, &cjk, &mut heap).unwrap();
             assert_eq!(fast, heap, "cjk count={char_count}");
+        }
+    }
+
+    #[test]
+    fn compact_merge_table_grid_filter_and_buckets_match_reference() {
+        // Build a synthetic vocabulary > 1024 tokens with > 1500 non-grid merges so
+        // the 512x512 dense grid, 128 KiB PairFilter, and cache-line hash buckets
+        // are all exercised for both RankCoded and General (non-topological) layouts.
+        for general in [false, true] {
+            let mut vocab: Vocab = (0u8..=255)
+                .map(|b| (BYTE_TO_CHAR[b as usize].to_string(), b as u32))
+                .collect();
+            let mut merges: Vec<(u32, u32, u32, u32)> = Vec::new();
+            let mut next_id = 256u32;
+            let mut rank = 0u32;
+            // Create 600 merged tokens (compact ids 256..856, straddling the 512 grid edge).
+            let mut pool = Vec::new();
+            for a in 0..30u32 {
+                for b in 0..20u32 {
+                    let text = format!(
+                        "{}{}",
+                        BYTE_TO_CHAR[b'a' as usize + (a % 26) as usize],
+                        BYTE_TO_CHAR[b'A' as usize + (b % 20) as usize]
+                    );
+                    if let Some(&existing) = vocab.get(&text) {
+                        pool.push(existing);
+                        continue;
+                    }
+                    let id = next_id;
+                    next_id += 1;
+                    vocab.insert(text, id);
+                    let la = b'a' as u32 + (a % 26);
+                    let rb = b'A' as u32 + (b % 20);
+                    merges.push((la, rb, rank, id));
+                    rank += 1;
+                    pool.push(id);
+                }
+            }
+            // Add > 1200 non-grid merges combining high-id tokens to trigger PairFilter + buckets.
+            let mut parsed = ParsedMergeMap::new();
+            for &(l, r, rk, p) in &merges {
+                parsed.insert((l, r), (rk, p));
+            }
+            let high_tokens: Vec<u32> = pool.iter().copied().rev().take(60).collect();
+            for (i, &l) in high_tokens.iter().enumerate() {
+                for &r in high_tokens.iter().take(25) {
+                    if parsed.contains_key(&(l, r)) {
+                        continue;
+                    }
+                    let id = next_id;
+                    next_id += 1;
+                    vocab.insert(format!("t{i}_{l}_{r}"), id);
+                    // For `general`, invert one rank to force GeneralStorage (`PairLine`).
+                    let rk = if general && rank == 1000 { 0 } else { rank };
+                    parsed.insert((l, r), (rk, id));
+                    rank += 1;
+                }
+            }
+            let bpe = Bpe::build(&vocab, parsed.clone(), false, false).unwrap();
+            let restored = NativeBpeTables::from_model(&bpe)
+                .unwrap()
+                .into_model()
+                .unwrap();
+            assert_eq!(bpe, restored);
+            for model in [&bpe, &restored] {
+                assert_eq!(model.merges.len(), parsed.len());
+                for (&(l, r), &(rk, p)) in &parsed {
+                    assert_eq!(model.merges.get_external(l, r), Some((rk, p)));
+                }
+                // Check non-merging pairs inside and outside the grid.
+                for &(l, r) in &[(0u32, 0u32), (next_id - 1, next_id - 2), (500, 600)] {
+                    assert_eq!(
+                        model.merges.get_external(l, r),
+                        parsed.get(&(l, r)).copied()
+                    );
+                }
+            }
         }
     }
 
