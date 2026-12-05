@@ -26,7 +26,12 @@ for p in root.rglob('*.md'):
     for ref in re.findall(r'\[[^\]]*\]\(([^)\s]+)\)', p.read_text()):
         if '://' not in ref and not ref.startswith('#'):
             assert (p.parent / unquote(ref.partition('#')[0])).exists(), (p, ref)
+local_path = re.compile(r'/(?:tmp|home|Users|root|var/folders)/|[$]HOME|[~]/|Path[.]home|expand[u]ser')
+for name in sorted(files):
+    hit = local_path.search((root / name).read_text())
+    assert hit is None, (name, hit.group())
 refs = json.loads((root / 'refs.json').read_text())
+assert refs['as_of_utc'] in (root / 'README.md').read_text()
 assert datetime.fromisoformat(refs['as_of_utc']).utcoffset().total_seconds() == 0
 records = {item['number']: item for item in refs['records']}
 assert records[74]['merge'] == refs['main'] and records[74]['status'] == 'merged'
@@ -37,4 +42,4 @@ assert all('merge' not in records[n] for n in (77, 78, 79, 80))
 for family in ('wave3', 'mechanisms', 'frontiers'):
     # Each family independently reconciles the original rows it owns.
     subprocess.run([sys.executable, '-B', 'verify.py'], cwd=root / family, check=True)
-print(f'OK: {len(files)} checksummed files; refs and local links verified.')
+print(f'OK: {len(files)} checksummed files; no machine-local paths; refs, cutoff and local links verified.')

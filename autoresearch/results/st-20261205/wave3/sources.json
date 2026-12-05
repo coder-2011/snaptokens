@@ -14,7 +14,10 @@
     "pr74-solo-production-baseline": "56bb6dedf0b6ee3bb487e33554555e33e4fe67905ba4ebfc5fc3d506f18f906f",
     "pr74-solo-production-head": "648d403ad13f1d5f62cc20de2bd4e05924b63a9fbd1199751f3b0c870d485e76",
     "pr74-production-driver": "12eb25d299d7b31a3a459a25e0b15e5b3fe19fc23b551d3e49a8789cfc6ec9e5",
-    "pr74-production-method": "66603e8779a84080937a8d648198c15f76be67df54fdcf7c36ca43d4e7a12105"
+    "pr74-production-method": "66603e8779a84080937a8d648198c15f76be67df54fdcf7c36ca43d4e7a12105",
+    "pr74-merged-main-log-original": "42803b8416b2ba2ef634cc3230728d1c5839edced32e5f636a81fef540940669",
+    "pr74-merged-main-bench-bin": "336d7859da8e80b4587426ca79b1fca3ac64b7a8e9463f102edd70dd564930a2",
+    "pr74-merged-main-parity-bin": "df6e401dc4129e9fa873b0c6ff7fde98a25c0f949a985dac7fd25d18183f4be0"
   },
   "git": {
     "rust-baseline": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",
@@ -27,6 +30,7 @@
     "pr74-solo": "42f064724c8a9ce53a21b2983ff3cfe0c0ebe80e",
     "pr74-earlier": "dcf1b6d101fd5db054a3c84c5c2dc96bb15eeb18",
     "w3-14-combined": "11602e023aff29420dc5d4bb2f6125490f9d2f32",
-    "w3-14-hash-hunk": "3995289c6e4585e6a9731577c9d6f1f37ad8e0e2"
+    "w3-14-hash-hunk": "3995289c6e4585e6a9731577c9d6f1f37ad8e0e2",
+    "pr74-merge": "8b96b0182e26966ccac7b7724925c900521915b4"
   }
 }

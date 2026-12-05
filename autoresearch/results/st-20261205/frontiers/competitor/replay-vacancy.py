@@ -6,13 +6,14 @@ supplies pretokens. Do not generalize to non-ignore_merges seeding.
 """
 import hashlib
 import json
+import os
 from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
 
 from tokenizers import Tokenizer
 
-BASE = Path.home() / 'bench-inputs'
+BASE = Path(os.environ['SNAPTOKENS_BENCH_INPUTS'])
 FILE = BASE / 'tokenizers/gpt-oss.json'
 N1, N2 = 1 << 17, 1 << 18
 U64 = (1 << 64) - 1

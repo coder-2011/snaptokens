@@ -119,7 +119,33 @@
     "stream": "431515b096ca3f5ffda16297a874a583cc095aa96ad59bee3b52c3accf4cb914",
     "wildcard": "14337fc0dede8711fc2156dc0f2740fc81e93a6ae254a5aa41a3ab593d356368"
   },
-  "archive_transformations": "Commit patches exported without mail envelopes or context (git apply --unidiff-zero). Other text normalizes CRLF/trailing whitespace, terminal blank lines and optional local path prefixes; source hashes recorded separately.",
+  "archive_transformations": "Commit patches exported without mail envelopes or context (git apply --unidiff-zero). Other text normalizes CRLF/trailing whitespace and terminal blank lines. Files in path_redacted_files had machine-local absolute and home-directory paths replaced: logs and outputs use the placeholders in path_placeholders; scripts and reproduction commands take those locations from environment variables or a command-line argument instead. No measured value, digest of a built artifact or result row was changed. source_sha256 holds the digest of each original worker file before any transformation; SHA256SUMS holds the digest of the archived bytes, so the two differ for every transformed file.",
+  "path_placeholders": {
+    "<worktree>": "git checkout of the lane commit that was built",
+    "<cargo-target>": "shared CARGO_TARGET_DIR",
+    "<cargo-registry>": "Cargo registry source directory",
+    "<screen-tmp>": "temporary directory holding the stream probe executables",
+    "<hf-0.22.2-site>": "import directory of the tokenizers 0.22.2 oracle",
+    "<baseline-site>": "import directory of the #71-derived baseline extension",
+    "<candidate-site>": "import directory of the #81 candidate extension",
+    "<control-wheel-site>": "import directory of the historical snaptokens control wheel",
+    "<fastokens-site>": "site-packages of the fastokens 0.3.7 environment"
+  },
+  "path_redacted_files": [
+    "competitor/check-seams.py",
+    "competitor/replay-vacancy.py",
+    "competitor/run-timing.sh",
+    "competitor/rust-parity.log",
+    "competitor/source-manifest.txt",
+    "competitor/timing.log",
+    "normalize/charsmap.py",
+    "pairs/differential.out",
+    "pairs/perf-fastpath.out",
+    "pairs/perf-probe.out",
+    "pairs/perf_probe.py",
+    "stream/checks.log",
+    "wildcard/screen.py"
+  ],
   "source_sha256": {
     "wildcard/profile.txt": "da2dc5902a95f699bdd5ed4a3c70489789d1edae4af3fee230164b777d30f6c5",
     "wildcard/screen.py": "e41476cf71cfb19698f3c5f271c09faa4cfb0369d626478b79ec8232dc291a08",

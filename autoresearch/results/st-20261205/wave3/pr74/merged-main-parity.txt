@@ -1,0 +1,21 @@
+commit 8b96b0182e26966ccac7b7724925c900521915b4
+tree 31d0ac4f1825872658898162267c36cfe72a0479
+336d7859da8e80b4587426ca79b1fca3ac64b7a8e9463f102edd70dd564930a2  bench-w5actual
+df6e401dc4129e9fa873b0c6ff7fde98a25c0f949a985dac7fd25d18183f4be0  models-all-w5actual
+phi-4-mini: [3413, 70067], Unicode17 non-goal [166, 253, 236, 31233, 58]
+gpt-oss: [3413, 70067], Unicode17 non-goal [166, 253, 236, 31233, 58]
+deepseek-r1 pass cumulative=696
+deepseek-v3-2 pass cumulative=1392
+gemma-3 pass cumulative=2092
+glm-4-7 pass cumulative=2796
+gpt-2 pass cumulative=3500
+gpt-oss pass cumulative=4188
+llama-3 pass cumulative=4896
+minimax-m2-1 pass cumulative=5584
+mistral-nemo pass cumulative=6292
+nemotron-3 pass cumulative=6996
+phi-4-mini pass cumulative=7684
+qwen-2-5 pass cumulative=8380
+qwen-3 pass cumulative=9076
+t5-base pass cumulative=9776
+checks=9776

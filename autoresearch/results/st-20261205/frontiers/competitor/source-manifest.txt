@@ -17,17 +17,18 @@ aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4  qwen-3.json
 cd050be35cae877f8f0aa847f45aa87e23835a56ca32b29b28545597852784e5  deepseek-v3-2.json
 
 Existing native modules for untimed Python fixture:
-c116fcf1e80d461ce0a35c332974f25949e8359416f50b3d53371810d2ce1ccc  /tmp/fuzz2-py/hf0222/tokenizers/tokenizers.abi3.so
-61cdc5a4bd86e553016371c68a6d57b1427217aa75826fd0ce3130d1b89f7cc0  /tmp/pysnap-main-test/snaptokens/_native.abi3.so (historical wheel control, not candidate)
-1d5bbf8410f73da3ed8821682586dfed55ce1783a5c8a1b00e1e023c34bfe8d5  /tmp/comp-py-hf1/lib/python3.12/site-packages/fastokens/_native.abi3.so
+c116fcf1e80d461ce0a35c332974f25949e8359416f50b3d53371810d2ce1ccc  <hf-0.22.2-site>/tokenizers/tokenizers.abi3.so
+61cdc5a4bd86e553016371c68a6d57b1427217aa75826fd0ce3130d1b89f7cc0  <control-wheel-site>/snaptokens/_native.abi3.so (historical wheel control, not candidate)
+1d5bbf8410f73da3ed8821682586dfed55ce1783a5c8a1b00e1e023c34bfe8d5  <fastokens-site>/fastokens/_native.abi3.so
 
-Reproduce after any ongoing PR work; all commands use the same lock:
-D=$HOME/research-notes/wave4/competitor
-FASTOKENS_BPE_THREADS=4 RAYON_NUM_THREADS=4 FASTOKENS_INPUT_CACHE=0 PYTHONPATH=/tmp/fuzz2-py/hf0222:/tmp/pysnap-main-test flock /tmp/cargo-build.lock /tmp/comp-py-hf1/bin/python "$D/check-seams.py"
-PYTHONPATH=/tmp/fuzz2-py/hf0222 flock /tmp/cargo-build.lock python3 "$D/replay-vacancy.py"
-cd /tmp/snap-w4-competitor
-flock /tmp/cargo-build.lock env SNAPTOKENS_BENCH_INPUTS="$HOME/bench-inputs" CARGO_BUILD_JOBS=1 CARGO_TARGET_DIR=/tmp/verify74/target cargo test --locked --offline --release -p snaptokens --lib two_part_bytelevel_parity_diagnostic -- --ignored --nocapture
+Reproduce after any ongoing PR work; all commands use the same lock. Set EVIDENCE_DIR (this directory),
+SNAPTOKENS_WORKTREE, SNAPTOKENS_BENCH_INPUTS, CARGO_TARGET_DIR, BUILD_LOCK, HF_SITE, CONTROL_SITE and FASTOKENS_PYTHON:
+D=$EVIDENCE_DIR
+FASTOKENS_BPE_THREADS=4 RAYON_NUM_THREADS=4 FASTOKENS_INPUT_CACHE=0 PYTHONPATH="$HF_SITE:$CONTROL_SITE" flock "$BUILD_LOCK" "$FASTOKENS_PYTHON" "$D/check-seams.py"
+PYTHONPATH="$HF_SITE" flock "$BUILD_LOCK" python3 "$D/replay-vacancy.py"
+cd "$SNAPTOKENS_WORKTREE"
+flock "$BUILD_LOCK" env CARGO_BUILD_JOBS=1 cargo test --locked --offline --release -p snaptokens --lib two_part_bytelevel_parity_diagnostic -- --ignored --nocapture
 
 Focused Rust test binary SHA-256: faa9431c82a649feccc52fa532fec11d04bf31e3a0c69a012fe4acb32d369b1c (rust-parity.log).
 
-Separate test-only timing diagnostic `2fa66e75` follows `9a1b5941`; full SHA and test binary digest logged by `run-timing.sh`. Acceptance and arms predeclared in log.md before source edit. Use `flock /tmp/cargo-build.lock timeout 280 bash "$D/run-timing.sh" |& tee "$D/timing.log"`, then `python3 "$D/summarize-timing.py"`. No production threshold edit or competitor rebenchmark.
+Separate test-only timing diagnostic `2fa66e75` follows `9a1b5941`; full SHA and test binary digest logged by `run-timing.sh`. Acceptance and arms predeclared in log.md before source edit. Use `flock "$BUILD_LOCK" timeout 280 bash "$D/run-timing.sh" |& tee "$D/timing.log"`, then `python3 "$D/summarize-timing.py"`. No production threshold edit or competitor rebenchmark.

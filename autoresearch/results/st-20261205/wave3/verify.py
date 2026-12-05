@@ -54,6 +54,12 @@ def main():
                     prod[row['m'], k].append(a[0] / row['arms']['candSoloProd'][k][0])
     assert len(prod) == 12 and all(len(v) == 6 for v in prod.values())
     assert round(statistics.geometric_mean(statistics.median(v) for v in prod.values()), 4) == .9985
+    merged = (ROOT / 'pr74/merged-main-parity.txt').read_text().splitlines()
+    sources = json.loads((ROOT / 'sources.json').read_text())
+    assert merged[0] == 'commit ' + sources['git']['pr74-merge']
+    assert sum(' pass cumulative=' in line for line in merged) == 14 and merged[-1] == 'checks=9776'
+    assert [line.split(', Unicode17')[0] for line in merged[4:6]] == [
+        'phi-4-mini: [3413, 70067]', 'gpt-oss: [3413, 70067]']
     runs = defaultdict(list)
     for r in rows('w3-14/gpt2-cold-hash.jsonl'):
         assert min(r['idle'], r['idle_all']) >= .70
@@ -63,7 +69,7 @@ def main():
         ratio = math.sqrt(first * last) / mid
         diffs.append(100 * ((1 / ratio if i % 2 else ratio) - 1))
     assert len(diffs) == 6 and max(diffs) < 0 and round(statistics.median(diffs), 2) == -2.47
-    print('Verified archive: 144 decoder processes, 9 accepted #68 quartets, #70/#72 gates, 12 #74 pairs, 6 hash triples.')
+    print('Verified archive: 144 decoder processes, 9 accepted #68 quartets, #70/#72 gates, 12 #74 pairs, the merged #74 receipt, 6 hash triples.')
 
 
 if __name__ == '__main__':

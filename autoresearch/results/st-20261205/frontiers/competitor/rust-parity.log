@@ -9,9 +9,9 @@ warning: `package.homepage` is redundant with `package.repository`
    = note: `cargo::redundant_homepage` is set to `warn` by default
 help: consider removing `package.homepage`
 warning: `snaptokens` (manifest) generated 1 warning
-   Compiling snaptokens v0.2.7 (/tmp/snap-w4-competitor)
+   Compiling snaptokens v0.2.7 (<worktree>)
     Finished `release` profile [optimized] target(s) in 1m 27s
-     Running unittests src/lib.rs (/tmp/verify74/target/release/build/snaptokens/4bbc9f17074a873f/out/snaptokens-4bbc9f17074a873f)
+     Running unittests src/lib.rs (<cargo-target>/release/build/snaptokens/4bbc9f17074a873f/out/snaptokens-4bbc9f17074a873f)
 
 running 1 test
 two-part parity gpt-2 0 [0..32838, 32838..65536]

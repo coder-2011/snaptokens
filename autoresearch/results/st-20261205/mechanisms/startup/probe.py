@@ -1,8 +1,8 @@
 """Paired by *input*, not between builds. Fresh process per CLI invocation."""
-import hashlib,json,resource,sys,time
+import hashlib,json,os,resource,sys,time
 from pathlib import Path
 from snaptokens import Tokenizer
-base=Path.home()/'bench-inputs'; model,fmt,prior=sys.argv[1:]; path=base/'tokenizers'/f'{model}.{fmt}'
+base=Path(os.environ['SNAPTOKENS_BENCH_INPUTS']); model,fmt,prior=sys.argv[1:]; path=base/'tokenizers'/f'{model}.{fmt}'
 with (base/'corpora/enwik8.txt').open('rb') as f: text=f.read(65536).decode('utf8','ignore')
 def rss(): return int(Path('/proc/self/status').read_text().split('VmRSS:')[1].split()[0])
 def sample(f):

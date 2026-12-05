@@ -1,7 +1,7 @@
 """Small, deterministic storage simulation. NOT tokenizer timings or parity."""
 from pathlib import Path
-import struct, hashlib, statistics
-root = Path('/tmp/w3-05-micro')
+import struct, hashlib, statistics, sys
+root = Path(sys.argv[1])  # directory holding <model>.ids and <model>.pieces traces
 
 def sim(row, spread):
     cap = used = calls = allocated = reads = 0

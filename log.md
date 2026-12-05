@@ -4930,6 +4930,13 @@ Its isolated decode-copy tests do not replace the Waves 1–2 matrices. #68 and
 links timing rows, oracle checks, the decision for each lane and the dated
 [GitHub inventory](autoresearch/results/st-20261205/refs.json).
 
+A build of merged `8b96b018` itself passed 9,776 row-level HF 0.22.2 checks
+over 14 models and the long-s sentinel
+([receipt](autoresearch/results/st-20261205/wave3/pr74/merged-main-parity.txt));
+it was not timed. The archive is frozen at 2026-12-05T00:27:41Z. Paths local to
+the measurement host are redacted in its files, and digests of the originals
+are kept beside the digests of the archived bytes.
+
 | Measured cost or hypothesis | Result / adverse case |
 |---|---|
 | Decode spans in padded storage | #76 kept the destination-capacity and token checks; latency varied by model and size. See the controls and adverse cells in the [Wave 3 closeout](autoresearch/results/st-20261205/wave3/README.md). |

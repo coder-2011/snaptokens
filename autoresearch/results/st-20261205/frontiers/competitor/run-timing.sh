@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd /tmp/snap-w4-competitor
-D=$HOME/research-notes/wave4/competitor
-export CARGO_TARGET_DIR=/tmp/verify74/target CARGO_BUILD_JOBS=1 SNAPTOKENS_BENCH_INPUTS=$HOME/bench-inputs
+# Required environment: SNAPTOKENS_WORKTREE (checkout of the diagnostic commit), EVIDENCE_DIR
+# (scratch/log directory), CARGO_TARGET_DIR and SNAPTOKENS_BENCH_INPUTS (tokenizers/ and corpora/).
+cd "${SNAPTOKENS_WORKTREE:?}"
+D=${EVIDENCE_DIR:?}
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:?}" CARGO_BUILD_JOBS=1 SNAPTOKENS_BENCH_INPUTS="${SNAPTOKENS_BENCH_INPUTS:?}"
 # Called under global lock. No new build directory, no timing if build fails.
 rustc --version
 lscpu -p=cpu,core | grep -v '^#'

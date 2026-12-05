@@ -2,7 +2,7 @@
 # compiler
 rustc 1.100.1 (20ddd0171 2026-11-25)
 # HF source
-f47ea3e878b2a6766ed9809c648ba8f1bcd5b943e05c18e79fbd425b42e24b00  ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokenizers-0.22.2/src/tokenizer/mod.rs
+f47ea3e878b2a6766ed9809c648ba8f1bcd5b943e05c18e79fbd425b42e24b00  <cargo-registry>/tokenizers-0.22.2/src/tokenizer/mod.rs
 # parent
 bfc6171032aae221f1acfd7c1103234ea200374b
 2d8397efc4520f88e6214d7d75514d33bd329fef
@@ -17,11 +17,11 @@ warning: `package.homepage` is redundant with `package.repository`
    = note: `cargo::redundant_homepage` is set to `warn` by default
 help: consider removing `package.homepage`
 warning: `snaptokens` (manifest) generated 1 warning
-   Compiling snaptokens v0.2.7 (/tmp/snap-w4-stream)
+   Compiling snaptokens v0.2.7 (<worktree>)
     Finished `release` profile [optimized] target(s) in 19.85s
-06fe33ca8b6cc97881d0709897c6b919555805f173aad11d8c6822f1b0ca380e  /tmp/verify74/target/release/libsnaptokens.rlib
-b0fcc974600894decfba9c4847a84e8435be7df75b1788d6d074646087118cbd  /tmp/verify74/target/release/build/tokenizers/6d8a85fee7fd9738/out/libtokenizers-6d8a85fee7fd9738.rlib
-185f6ac2d58fabc4aff76350331f043e2489d6f69daeb2b8ae6af2ca39b9303d  /tmp/verify74/target/release/build/serde_json/1502661758bc63c6/out/libserde_json-1502661758bc63c6.rlib
+06fe33ca8b6cc97881d0709897c6b919555805f173aad11d8c6822f1b0ca380e  <cargo-target>/release/libsnaptokens.rlib
+b0fcc974600894decfba9c4847a84e8435be7df75b1788d6d074646087118cbd  <cargo-target>/release/build/tokenizers/6d8a85fee7fd9738/out/libtokenizers-6d8a85fee7fd9738.rlib
+185f6ac2d58fabc4aff76350331f043e2489d6f69daeb2b8ae6af2ca39b9303d  <cargo-target>/release/build/serde_json/1502661758bc63c6/out/libserde_json-1502661758bc63c6.rlib
 
 running 1 test
 test byte_level_stream_matches_hugging_face_per_step ... ok
@@ -34,8 +34,8 @@ test switching_tokenizers_preserves_overlap_and_invalid_prefix_errors ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
 
-f33f95abbf33f54d07fc86d4556024b581e9b7bce6899e347471a49e95832146  /tmp/w4-stream-screen.v33rKGXp/parent
-89ef01870ce65318ecdb7e1e58cb7fb1473efd83b2f1d9882fd9362739fb7c28  /tmp/w4-stream-screen.v33rKGXp/test
+f33f95abbf33f54d07fc86d4556024b581e9b7bce6899e347471a49e95832146  <screen-tmp>/parent
+89ef01870ce65318ecdb7e1e58cb7fb1473efd83b2f1d9882fd9362739fb7c28  <screen-tmp>/test
 kind,steps,streams,digest,allocs,reallocs,peak_live_bytes,steady_live_bytes
 ascii,128,1,10497,147,2,66,60
 ascii,32768,1,2676097,32787,2,66,60
@@ -59,11 +59,11 @@ warning: `package.homepage` is redundant with `package.repository`
    = note: `cargo::redundant_homepage` is set to `warn` by default
 help: consider removing `package.homepage`
 warning: `snaptokens` (manifest) generated 1 warning
-   Compiling snaptokens v0.2.7 (/tmp/snap-w4-stream)
+   Compiling snaptokens v0.2.7 (<worktree>)
     Finished `release` profile [optimized] target(s) in 19.84s
-d9afd54d8cf42d7c820abc527d6cea1092b8848284858b89ba93ca3497257084  /tmp/verify74/target/release/libsnaptokens.rlib
-b0fcc974600894decfba9c4847a84e8435be7df75b1788d6d074646087118cbd  /tmp/verify74/target/release/build/tokenizers/6d8a85fee7fd9738/out/libtokenizers-6d8a85fee7fd9738.rlib
-185f6ac2d58fabc4aff76350331f043e2489d6f69daeb2b8ae6af2ca39b9303d  /tmp/verify74/target/release/build/serde_json/1502661758bc63c6/out/libserde_json-1502661758bc63c6.rlib
+d9afd54d8cf42d7c820abc527d6cea1092b8848284858b89ba93ca3497257084  <cargo-target>/release/libsnaptokens.rlib
+b0fcc974600894decfba9c4847a84e8435be7df75b1788d6d074646087118cbd  <cargo-target>/release/build/tokenizers/6d8a85fee7fd9738/out/libtokenizers-6d8a85fee7fd9738.rlib
+185f6ac2d58fabc4aff76350331f043e2489d6f69daeb2b8ae6af2ca39b9303d  <cargo-target>/release/build/serde_json/1502661758bc63c6/out/libserde_json-1502661758bc63c6.rlib
 
 running 2 tests
 test byte_level_stream_matches_hugging_face_per_step ... ok
@@ -77,8 +77,8 @@ test switching_tokenizers_preserves_overlap_and_invalid_prefix_errors ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
 
-d6067e6b5b387a89234d659bc49478b8f7c9ff94c4d9688e1f6187675cb28d4e  /tmp/w4-stream-screen.v33rKGXp/candidate
-1a7064447d8a22748da6401e3955297ea53b59b09d2299da8e26abbb0b6d8c7f  /tmp/w4-stream-screen.v33rKGXp/test
+d6067e6b5b387a89234d659bc49478b8f7c9ff94c4d9688e1f6187675cb28d4e  <screen-tmp>/candidate
+1a7064447d8a22748da6401e3955297ea53b59b09d2299da8e26abbb0b6d8c7f  <screen-tmp>/test
 kind,steps,streams,digest,allocs,reallocs,peak_live_bytes,steady_live_bytes
 ascii,128,1,10497,147,2,66,60
 ascii,32768,1,2676097,32787,2,66,60

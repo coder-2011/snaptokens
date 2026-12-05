@@ -1,9 +1,9 @@
-import ctypes,hashlib,json,resource,statistics,sys,time
+import ctypes,hashlib,json,os,resource,statistics,sys,time
 import snaptokens, snaptokens._native
 path=snaptokens._native.__file__
 config={'version':'1.0','added_tokens':[],'normalizer':None,'pre_tokenizer':{'type':'WhitespaceSplit'},'model':{'type':'BPE','vocab':{'a':0,'b':1,'<s>':2,'</s>':3},'merges':[]},'post_processor':{'type':'TemplateProcessing','single':[{'Sequence':{'id':'A','type_id':0}}],'pair':[{'SpecialToken':{'id':'<s>','type_id':0}},{'Sequence':{'id':'A','type_id':0}},{'SpecialToken':{'id':'</s>','type_id':0}},{'Sequence':{'id':'B','type_id':1}},{'SpecialToken':{'id':'</s>','type_id':1}}],'special_tokens':{'<s>':{'id':'<s>','ids':[2],'tokens':['<s>']},'</s>':{'id':'</s>','ids':[3],'tokens':['</s>']}}},'decoder':None}
 t=snaptokens.Tokenizer.from_json_str(json.dumps(config))
-lib=ctypes.CDLL('/tmp/w3-09/liballoccnt.so'); lib.alloc_snapshot.argtypes=[ctypes.POINTER(ctypes.c_uint64),ctypes.POINTER(ctypes.c_uint64)]
+lib=ctypes.CDLL(os.environ['ALLOC_COUNT_LIB']); lib.alloc_snapshot.argtypes=[ctypes.POINTER(ctypes.c_uint64),ctypes.POINTER(ctypes.c_uint64)]
 def snap():
  a=ctypes.c_uint64();b=ctypes.c_uint64();lib.alloc_snapshot(ctypes.byref(a),ctypes.byref(b));return a.value,b.value
 print(json.dumps({'ext':path,'sha256':hashlib.sha256(open(path,'rb').read()).hexdigest()}))

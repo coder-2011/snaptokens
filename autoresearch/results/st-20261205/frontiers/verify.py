@@ -16,6 +16,13 @@ for row in text('SHA256SUMS').splitlines():
     assert hashlib.sha256((here / name).read_bytes()).hexdigest() == digest, name
 m = json.loads(text('manifest.json'))
 assert m['local_git_objects_at_audit']['stream'][1]['reachable_from_392ce3bc'] is False
+archived = dict(row.split('  ./', 1)[::-1] for row in text('SHA256SUMS').splitlines())
+assert len(m['path_redacted_files']) == 13
+for name in m['path_redacted_files']:
+    # The original digest is retained; the archived bytes must differ from it.
+    assert archived[name] != m['source_sha256'][name], name
+redacted = ''.join(text(name) for name in m['path_redacted_files'])
+assert all(placeholder in redacted for placeholder in m['path_placeholders'])
 for lane in ['stream', 'competitor']:
     script = {'stream': 'summarize.py', 'competitor': 'summarize-timing.py'}[lane]
     actual = subprocess.check_output([sys.executable, '-B', str(here / lane / script)], text=True)

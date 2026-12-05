@@ -6,6 +6,7 @@ invokes HF 0.22.2 twice and compares all IDs to a full original HF encode.
 """
 import hashlib
 import json
+import os
 from importlib import metadata
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from fastokens._native import Tokenizer as Fast
 from snaptokens import Tokenizer as Snap
 from tokenizers import AddedToken, Tokenizer as HF
 
-ROOT = Path.home() / 'bench-inputs'
+ROOT = Path(os.environ['SNAPTOKENS_BENCH_INPUTS'])
 HALF = 32 * 1024
 SIZE = 2 * HALF
 ALPHA = b'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'

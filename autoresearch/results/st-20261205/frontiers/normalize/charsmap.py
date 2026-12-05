@@ -2,11 +2,11 @@
 No new normalizer or timing. Inputs include printed literal witnesses and four
 small, fixed enwik8 slices from the existing development corpus (no network).
 """
-import base64,hashlib,json,struct
+import base64,hashlib,json,os,struct
 from pathlib import Path
 from tokenizers import Tokenizer,__version__
 assert __version__=='0.22.2'
-h=Path.home()/'bench-inputs';p=h/'tokenizers/t5-base.json'; data=p.read_bytes(); m=base64.b64decode(json.loads(data)['normalizer']['precompiled_charsmap']); num=struct.unpack_from('<I',m)[0]; t=struct.unpack_from('<%dI'%(num//4),m,4)
+h=Path(os.environ['SNAPTOKENS_BENCH_INPUTS']);p=h/'tokenizers/t5-base.json'; data=p.read_bytes(); m=base64.b64decode(json.loads(data)['normalizer']['precompiled_charsmap']); num=struct.unpack_from('<I',m)[0]; t=struct.unpack_from('<%dI'%(num//4),m,4)
 def offset(n): return (n>>10)<<((n&512)>>6)
 r=offset(t[0]);hit=lambda b:b!=0 and t[r^b]&0x800000ff==b
 norm=Tokenizer.from_str(data.decode()).normalizer
