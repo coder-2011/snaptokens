@@ -209,6 +209,31 @@ impl NativeBpeTables {
         if bridgeable.len() != 1024 {
             return Err("invalid .st bridge table length".into());
         }
+        if merge_adj_offsets.len() != vocab_size + 1
+            || merge_adj_offsets.first().copied() != Some(0)
+            || merge_adj_offsets.last().copied() != Some(merge_adj_keys.len() as u32)
+            || merge_adj_keys.len() != merge_adj_new_ids.len()
+            || merge_adj_offsets.windows(2).any(|pair| pair[0] > pair[1])
+        {
+            return Err("invalid .st merge-adjacency table".into());
+        }
+        for bounds in merge_adj_offsets.windows(2) {
+            let row = &merge_adj_keys[bounds[0] as usize..bounds[1] as usize];
+            if row
+                .iter()
+                .any(|&key| (key >> 32) as usize >= vocab_size || key as u32 == u32::MAX)
+                || row.windows(2).any(|pair| pair[0] >> 32 >= pair[1] >> 32)
+            {
+                return Err("invalid .st merge-adjacency row".into());
+            }
+        }
+        for &id in &merge_adj_new_ids {
+            if id as usize >= vocab_size {
+                return Err("out-of-range .st adjacency token".into());
+            }
+        }
+        drop((merge_adj_offsets, merge_adj_keys, merge_adj_new_ids));
+
         let expected_ranked_capacity = if ranked_keys.is_empty() {
             0
         } else {
@@ -257,24 +282,6 @@ impl NativeBpeTables {
             }
         }
         drop(ranked_full_keys);
-        if merge_adj_offsets.len() != vocab_size + 1
-            || merge_adj_offsets.first().copied() != Some(0)
-            || merge_adj_offsets.last().copied() != Some(merge_adj_keys.len() as u32)
-            || merge_adj_keys.len() != merge_adj_new_ids.len()
-            || merge_adj_offsets.windows(2).any(|pair| pair[0] > pair[1])
-        {
-            return Err("invalid .st merge-adjacency table".into());
-        }
-        for bounds in merge_adj_offsets.windows(2) {
-            let row = &merge_adj_keys[bounds[0] as usize..bounds[1] as usize];
-            if row
-                .iter()
-                .any(|&key| (key >> 32) as usize >= vocab_size || key as u32 == u32::MAX)
-                || row.windows(2).any(|pair| pair[0] >> 32 >= pair[1] >> 32)
-            {
-                return Err("invalid .st merge-adjacency row".into());
-            }
-        }
 
         let vocab_lookup = VocabLookup::from_cached_slots(
             &packed_vocabulary,
@@ -299,12 +306,6 @@ impl NativeBpeTables {
                 return Err("out-of-range .st character token".into());
             }
         }
-        for &id in &merge_adj_new_ids {
-            if id as usize >= vocab_size {
-                return Err("out-of-range .st adjacency token".into());
-            }
-        }
-        drop((merge_adj_offsets, merge_adj_keys, merge_adj_new_ids));
 
         let mut byte_to_initial = [INVALID_TOKEN; 256];
         byte_to_initial.copy_from_slice(&byte_to_initial_token);

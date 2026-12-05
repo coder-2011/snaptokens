@@ -51,13 +51,17 @@ struct PairFilter {
 }
 
 impl PairFilter {
-    fn new(keys: impl Iterator<Item = u64>) -> Self {
-        let mut bits = vec![0u64; 1 << (PAIR_FILTER_BITS - 6)].into_boxed_slice();
-        for key in keys {
-            let (word, mask) = Self::word_mask(key);
-            bits[word] |= mask;
+    fn empty() -> Self {
+        Self {
+            bits: vec![0u64; 1 << (PAIR_FILTER_BITS - 6)].into_boxed_slice(),
         }
-        Self { bits }
+    }
+
+    #[inline(always)]
+    fn insert(&mut self, key: u64) {
+        let (word, mask) = Self::word_mask(key);
+        // SAFETY: `word < 2^(PAIR_FILTER_BITS - 6) == self.bits.len()`.
+        unsafe { *self.bits.get_unchecked_mut(word) |= mask };
     }
 
     #[inline(always)]
@@ -383,6 +387,44 @@ pub(super) struct CompactMergeTable {
     storage: MergeStorage,
 }
 
+trait MergeSource: Copy {
+    fn len(self) -> usize;
+    fn for_each(self, f: impl FnMut(u32, u32, u32, u32));
+}
+
+impl MergeSource for &ParsedMergeMap {
+    #[inline(always)]
+    fn len(self) -> usize {
+        HashMap::len(self)
+    }
+
+    #[inline(always)]
+    fn for_each(self, mut f: impl FnMut(u32, u32, u32, u32)) {
+        for (&(left, right), &(rank, prod)) in self {
+            f(left, right, rank, prod);
+        }
+    }
+}
+
+impl MergeSource for (&[u64], &[u64]) {
+    #[inline(always)]
+    fn len(self) -> usize {
+        self.0.len()
+    }
+
+    #[inline(always)]
+    fn for_each(self, mut f: impl FnMut(u32, u32, u32, u32)) {
+        for (&key, &val) in self.0.iter().zip(self.1) {
+            f(
+                (key >> 32) as u32,
+                key as u32,
+                (val >> 32) as u32,
+                val as u32,
+            );
+        }
+    }
+}
+
 impl CompactMergeTable {
     pub(super) fn from_parsed(
         parsed: &ParsedMergeMap,
@@ -390,11 +432,7 @@ impl CompactMergeTable {
         byte_to_initial_token: &[TokenId; 256],
         byte_fallback: bool,
     ) -> Self {
-        let mut triples = Vec::with_capacity(parsed.len());
-        for (&(left, right), &(rank, prod)) in parsed {
-            triples.push((left, right, rank, prod));
-        }
-        Self::from_triples(&triples, vocab_size, byte_to_initial_token, byte_fallback)
+        Self::from_source(parsed, vocab_size, byte_to_initial_token, byte_fallback)
     }
 
     pub(super) fn from_packed_pairs(
@@ -404,20 +442,16 @@ impl CompactMergeTable {
         byte_to_initial_token: &[TokenId; 256],
         byte_fallback: bool,
     ) -> Self {
-        let mut triples = Vec::with_capacity(ranked_keys.len());
-        for (&key, &val) in ranked_keys.iter().zip(ranked_values) {
-            triples.push((
-                (key >> 32) as u32,
-                key as u32,
-                (val >> 32) as u32,
-                val as u32,
-            ));
-        }
-        Self::from_triples(&triples, vocab_size, byte_to_initial_token, byte_fallback)
+        Self::from_source(
+            (ranked_keys, ranked_values),
+            vocab_size,
+            byte_to_initial_token,
+            byte_fallback,
+        )
     }
 
-    fn from_triples(
-        merges: &[(u32, u32, u32, u32)],
+    fn from_source(
+        merges: impl MergeSource,
         vocab_size: usize,
         byte_to_initial_token: &[TokenId; 256],
         byte_fallback: bool,
@@ -479,13 +513,11 @@ impl CompactMergeTable {
             };
         }
 
-        // Single pass: compute min producing rank (and min involving rank for non-ByteLevel)
-        // plus max_rank so dense 0..M rank spaces skip O(M log M) sorting.
         // Stored as `u64` with `u64::MAX` sentinel so `rank == u32::MAX` remains distinct.
         let mut lowest_prod_rank = vec![u64::MAX; vocab_size];
         let mut max_rank = 0u32;
         if has_byte_atoms {
-            for &(_, _, rank, prod) in merges {
+            merges.for_each(|_, _, rank, prod| {
                 if rank > max_rank {
                     max_rank = rank;
                 }
@@ -494,7 +526,7 @@ impl CompactMergeTable {
                 if r < *slot {
                     *slot = r;
                 }
-            }
+            });
 
             let mut byte_ids: Vec<u32> = byte_to_initial_token
                 .iter()
@@ -548,7 +580,7 @@ impl CompactMergeTable {
             }
 
             let mut leftover = Vec::new();
-            for &(a, b, _, _) in merges {
+            merges.for_each(|a, b, _, _| {
                 if compact[a as usize] == INVALID_TOKEN {
                     compact[a as usize] = u32::MAX - 1;
                     leftover.push(a);
@@ -557,17 +589,18 @@ impl CompactMergeTable {
                     compact[b as usize] = u32::MAX - 1;
                     leftover.push(b);
                 }
-            }
+            });
             leftover.sort_unstable();
             for id in leftover {
                 compact[id as usize] = next;
                 next += 1;
             }
         } else {
-            // Non-ByteLevel (e.g. Gemma SentencePiece-BPE): order every merge-participating token
-            // by its earliest rank of participation so the hottest 512 tokens pack into the grid.
+            // Non-ByteLevel (e.g. Gemma SentencePiece-BPE): select the 512 tokens with earliest
+            // merge participation into compact IDs 0..512 in O(V) time (`select_nth_unstable`);
+            // order past 512 does not affect GeneralStorage hash lookups.
             let mut min_use = vec![u64::MAX; vocab_size];
-            for &(a, b, rank, prod) in merges {
+            merges.for_each(|a, b, rank, prod| {
                 if rank > max_rank {
                     max_rank = rank;
                 }
@@ -582,14 +615,18 @@ impl CompactMergeTable {
                 if r < *pslot {
                     *pslot = r;
                 }
-            }
+            });
             let mut active: Vec<u64> = min_use
                 .iter()
                 .enumerate()
                 .filter(|&(_, &r)| r != u64::MAX)
                 .map(|(t, &r)| (r << 32) | t as u64)
                 .collect();
-            active.sort_unstable();
+            drop(min_use);
+            let grid_cap = GRID_DIM as usize;
+            if active.len() > grid_cap {
+                active.select_nth_unstable(grid_cap);
+            }
             for packed in active {
                 compact[packed as u32 as usize] = next;
                 next += 1;
@@ -627,17 +664,20 @@ impl CompactMergeTable {
             None
         };
 
-        let storage = if let Some(first_rank) =
-            try_build_rank_codes(merges, &compact, &lowest_prod_rank, num_compact, max_rank)
+        let storage = if !byte_fallback
+            && let Some(first_rank) =
+                try_build_rank_codes(merges, &compact, &lowest_prod_rank, num_compact, max_rank)
         {
+            drop(lowest_prod_rank);
             MergeStorage::RankCoded(build_rank_coded_storage(
                 merges,
                 &compact,
-                &first_rank,
+                first_rank,
                 grid_dim,
                 initial_token_byte.as_deref(),
             ))
         } else {
+            drop(lowest_prod_rank);
             MergeStorage::General(build_general_storage(
                 merges,
                 &compact,
@@ -802,7 +842,7 @@ fn compute_unmap_offset(unmap: &[u32]) -> Option<u32> {
 /// is strictly order-equivalent to `rank` across all merges.
 /// Returns `Some(first_rank_by_compact_id)` when valid.
 fn try_build_rank_codes(
-    merges: &[(u32, u32, u32, u32)],
+    merges: impl MergeSource,
     compact: &[u32],
     lowest_prod_rank: &[u64],
     num_compact: usize,
@@ -826,23 +866,33 @@ fn try_build_rank_codes(
     // Fast O(M) dense-rank verification without sorting for real tokenizers (ranks 0..M).
     if (max_rank as usize) < merges.len().saturating_add(1024) && max_rank < 4_000_000 {
         let mut code_by_rank = vec![NO_CODE; max_rank as usize + 1];
-        for &(a, b, rank, prod) in merges {
+        let mut ok = true;
+        merges.for_each(|a, b, rank, prod| {
+            if !ok {
+                return;
+            }
             let ca = compact[a as usize];
             let cb = compact[b as usize];
             let cp = compact[prod as usize];
             if ca >= lim || cb >= lim || cp >= lim {
-                return None;
+                ok = false;
+                return;
             }
             let sub = rank - first_by_compact[cp as usize];
             if sub >= max_sub {
-                return None;
+                ok = false;
+                return;
             }
             let code = (cp << RANK_SUB_BITS) | sub;
             let slot = &mut code_by_rank[rank as usize];
             if *slot != NO_CODE {
-                return None; // Duplicate rank -> cannot use strict rank codes.
+                ok = false; // Duplicate rank -> cannot use strict rank codes.
+                return;
             }
             *slot = code;
+        });
+        if !ok {
+            return None;
         }
         let mut prev = None;
         for code in code_by_rank {
@@ -860,18 +910,27 @@ fn try_build_rank_codes(
 
     // Fallback for sparse synthetic ranks.
     let mut by_rank = Vec::with_capacity(merges.len());
-    for &(a, b, rank, prod) in merges {
+    let mut ok = true;
+    merges.for_each(|a, b, rank, prod| {
+        if !ok {
+            return;
+        }
         let ca = compact[a as usize];
         let cb = compact[b as usize];
         let cp = compact[prod as usize];
         if ca >= lim || cb >= lim || cp >= lim {
-            return None;
+            ok = false;
+            return;
         }
         let sub = rank - first_by_compact[cp as usize];
         if sub >= max_sub {
-            return None;
+            ok = false;
+            return;
         }
         by_rank.push((rank, (cp << RANK_SUB_BITS) | sub));
+    });
+    if !ok {
+        return None;
     }
     by_rank.sort_unstable();
     by_rank
@@ -881,9 +940,9 @@ fn try_build_rank_codes(
 }
 
 fn build_rank_coded_storage(
-    merges: &[(u32, u32, u32, u32)],
+    merges: impl MergeSource,
     compact: &[u32],
-    first_rank: &[u32],
+    first_rank: Box<[u32]>,
     grid_dim: u32,
     initial_token_byte: Option<&[u16]>,
 ) -> RankCodedStorage {
@@ -893,9 +952,13 @@ fn build_rank_coded_storage(
         Box::new([])
     };
     let mut code_grid = vec![NO_CODE; (grid_dim as usize) << GRID_BITS].into_boxed_slice();
-    let mut non_grid = Vec::new();
+    let total = merges.len();
+    let mut pair_filter = (total >= PAIR_FILTER_MIN_MERGES).then(PairFilter::empty);
+    let nb = (total.max(1) * 10).div_ceil(40).max(total.div_ceil(8) + 1);
+    let mut buckets = vec![PackedBucket { e: [PAIR_EMPTY; 8] }; nb].into_boxed_slice();
+    let mut non_grid_count = 0usize;
 
-    for &(a, b, rank, prod) in merges {
+    merges.for_each(|a, b, rank, prod| {
         let ca = compact[a as usize];
         let cb = compact[b as usize];
         let cp = compact[prod as usize];
@@ -910,31 +973,29 @@ fn build_rank_coded_storage(
         if (ca | cb) < grid_dim {
             code_grid[((ca as usize) << GRID_BITS) | cb as usize] = code;
         } else {
-            non_grid.push((RankCodedStorage::packed_key(ca, cb), code));
-        }
-    }
-
-    let pair_filter = (non_grid.len() >= PAIR_FILTER_MIN_MERGES)
-        .then(|| PairFilter::new(non_grid.iter().map(|&(k, _)| k)));
-    let nb = (non_grid.len().max(1) * 10)
-        .div_ceil(40)
-        .max(non_grid.len().div_ceil(8) + 1);
-    let mut buckets = vec![PackedBucket { e: [PAIR_EMPTY; 8] }; nb].into_boxed_slice();
-    for &(key, code) in &non_grid {
-        let entry = (key << PACKED_CODE_BITS) | code as u64;
-        let mut b = bucket_home(key, nb);
-        'place: loop {
-            for slot in &mut buckets[b].e {
-                if *slot == PAIR_EMPTY {
-                    *slot = entry;
-                    break 'place;
+            non_grid_count += 1;
+            let key = RankCodedStorage::packed_key(ca, cb);
+            if let Some(pf) = pair_filter.as_mut() {
+                pf.insert(key);
+            }
+            let entry = (key << PACKED_CODE_BITS) | code as u64;
+            let mut b = bucket_home(key, nb);
+            'place: loop {
+                for slot in &mut buckets[b].e {
+                    if *slot == PAIR_EMPTY {
+                        *slot = entry;
+                        break 'place;
+                    }
+                }
+                b += 1;
+                if b == nb {
+                    b = 0;
                 }
             }
-            b += 1;
-            if b == nb {
-                b = 0;
-            }
         }
+    });
+    if non_grid_count < PAIR_FILTER_MIN_MERGES {
+        pair_filter = None;
     }
 
     RankCodedStorage {
@@ -943,12 +1004,12 @@ fn build_rank_coded_storage(
         code_grid,
         pair_filter,
         buckets,
-        first_rank: first_rank.to_vec().into_boxed_slice(),
+        first_rank,
     }
 }
 
 fn build_general_storage(
-    merges: &[(u32, u32, u32, u32)],
+    merges: impl MergeSource,
     compact: &[u32],
     num_compact: usize,
     grid_dim: u32,
@@ -961,9 +1022,36 @@ fn build_general_storage(
     };
     let mut top_index = vec![GRID_EMPTY; (grid_dim as usize) << GRID_BITS].into_boxed_slice();
     let mut top_values = Vec::new();
-    let mut overflow = Vec::new();
+    let total = merges.len();
+    let use_compact_lines = num_compact < (1 << COMPACT_21_BITS);
+    let mut pair_filter =
+        (use_compact_lines && total >= PAIR_FILTER_MIN_MERGES).then(PairFilter::empty);
+    let nb = if use_compact_lines {
+        (total.max(1) * 10).div_ceil(32).max(total.div_ceil(5) + 1)
+    } else {
+        0
+    };
+    let mut lines = if use_compact_lines {
+        vec![
+            PairLine {
+                kp: [PAIR_EMPTY; 5],
+                rank: [0; 5],
+                _pad: 0,
+            };
+            nb
+        ]
+        .into_boxed_slice()
+    } else {
+        Box::new([])
+    };
+    let mut wide_map = if use_compact_lines {
+        HashMap::new()
+    } else {
+        HashMap::with_capacity(total)
+    };
+    let mut overflow_count = 0usize;
 
-    for &(a, b, rank, prod) in merges {
+    merges.for_each(|a, b, rank, prod| {
         let ca = compact[a as usize];
         let cb = compact[b as usize];
         let cp = compact[prod as usize];
@@ -980,40 +1068,16 @@ fn build_general_storage(
             if top_values.len() < GRID_SPILL as usize {
                 top_index[idx] = top_values.len() as u16;
                 top_values.push(val);
-            } else {
-                top_index[idx] = GRID_SPILL;
-                overflow.push((ca, cb, rank, cp));
+                return;
             }
-        } else {
-            overflow.push((ca, cb, rank, cp));
+            top_index[idx] = GRID_SPILL;
         }
-    }
-
-    let (pair_filter, table) = if overflow.is_empty() {
-        (None, GeneralPairTable::Empty)
-    } else if num_compact < (1 << COMPACT_21_BITS) {
-        let pair_filter = (overflow.len() >= PAIR_FILTER_MIN_MERGES).then(|| {
-            PairFilter::new(
-                overflow
-                    .iter()
-                    .map(|&(ca, cb, _, _)| GeneralStorage::pair_key_21(ca, cb)),
-            )
-        });
-        // ~64% load factor (3.2 of 5 slots per 64B cache line)
-        let nb = (overflow.len() * 10)
-            .div_ceil(32)
-            .max(overflow.len().div_ceil(5) + 1);
-        let mut lines = vec![
-            PairLine {
-                kp: [PAIR_EMPTY; 5],
-                rank: [0; 5],
-                _pad: 0,
-            };
-            nb
-        ]
-        .into_boxed_slice();
-        for &(ca, cb, rank, cp) in &overflow {
+        overflow_count += 1;
+        if use_compact_lines {
             let key = GeneralStorage::pair_key_21(ca, cb);
+            if let Some(pf) = pair_filter.as_mut() {
+                pf.insert(key);
+            }
             let kp = (key << COMPACT_21_BITS) | cp as u64;
             let mut b = bucket_home(key, nb);
             'place: loop {
@@ -1030,14 +1094,20 @@ fn build_general_storage(
                     b = 0;
                 }
             }
+        } else {
+            wide_map.insert(((ca as u64) << 32) | cb as u64, (rank, cp));
         }
-        (pair_filter, GeneralPairTable::Compact(lines))
+    });
+
+    if overflow_count < PAIR_FILTER_MIN_MERGES {
+        pair_filter = None;
+    }
+    let table = if overflow_count == 0 {
+        GeneralPairTable::Empty
+    } else if use_compact_lines {
+        GeneralPairTable::Compact(lines)
     } else {
-        let mut map = HashMap::with_capacity(overflow.len());
-        for &(ca, cb, rank, cp) in &overflow {
-            map.insert(((ca as u64) << 32) | cb as u64, (rank, cp));
-        }
-        (None, GeneralPairTable::Wide(map))
+        GeneralPairTable::Wide(wide_map)
     };
 
     GeneralStorage {
