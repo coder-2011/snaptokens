@@ -354,48 +354,67 @@ trait MaskFlavor {
     const SIMD_UNICODE: bool;
 }
 
+// Two 4-bit tags per byte, low nibble first, filled in place: one pass over the disjoint
+// general categories, then whitespace overrides and Han sets its bit. A flat byte table
+// would be written twice as large and then packed.
 fn build_mask_class_table() -> Box<[u8]> {
     use icu_properties::{
         CodePointMapData, CodePointSetData,
-        props::{GeneralCategory, GeneralCategoryGroup, Script, WhiteSpace},
+        props::{GeneralCategory, Script, WhiteSpace},
     };
 
-    let mut classes = vec![MaskCharClass::Other as u8; 0x110000];
-    let categories = CodePointMapData::<GeneralCategory>::new();
-    for (category, class) in [
-        (GeneralCategory::UppercaseLetter, MaskCharClass::Upper),
-        (GeneralCategory::TitlecaseLetter, MaskCharClass::Upper),
-        (GeneralCategory::LowercaseLetter, MaskCharClass::Lower),
-        (GeneralCategory::ModifierLetter, MaskCharClass::Caseless),
-        (GeneralCategory::OtherLetter, MaskCharClass::Caseless),
-    ] {
-        for range in categories.iter_ranges_for_value(category) {
-            classes[*range.start() as usize..=*range.end() as usize].fill(class as u8);
-        }
-    }
-    for (group, class) in [
-        (GeneralCategoryGroup::Mark, MaskCharClass::Mark),
-        (GeneralCategoryGroup::Number, MaskCharClass::Number),
-    ] {
-        for range in categories.iter_ranges_for_group(group) {
-            classes[*range.start() as usize..=*range.end() as usize].fill(class as u8);
-        }
+    let other = MaskCharClass::Other as u8;
+    let mut packed = vec![other | other << 4; 0x110000 / 2];
+    for range in CodePointMapData::<GeneralCategory>::new().iter_ranges() {
+        let class = match range.value {
+            GeneralCategory::UppercaseLetter | GeneralCategory::TitlecaseLetter => {
+                MaskCharClass::Upper
+            }
+            GeneralCategory::LowercaseLetter => MaskCharClass::Lower,
+            GeneralCategory::ModifierLetter | GeneralCategory::OtherLetter => {
+                MaskCharClass::Caseless
+            }
+            GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+            | GeneralCategory::EnclosingMark => MaskCharClass::Mark,
+            GeneralCategory::DecimalNumber
+            | GeneralCategory::LetterNumber
+            | GeneralCategory::OtherNumber => MaskCharClass::Number,
+            _ => continue,
+        };
+        update_mask_tags(&mut packed, range.range, |_| class as u8);
     }
     for range in CodePointSetData::new::<WhiteSpace>().iter_ranges() {
-        classes[*range.start() as usize..=*range.end() as usize]
-            .fill(MaskCharClass::Whitespace as u8);
+        update_mask_tags(&mut packed, range, |_| MaskCharClass::Whitespace as u8);
     }
     for range in CodePointMapData::<Script>::new().iter_ranges_for_value(Script::Han) {
-        for class in &mut classes[*range.start() as usize..=*range.end() as usize] {
-            *class |= MASK_HAN;
+        update_mask_tags(&mut packed, range, |tag| tag | MASK_HAN);
+    }
+    packed.into_boxed_slice()
+}
+
+// Rewrites the packed tag of every code point in `range` through `apply`.
+fn update_mask_tags(
+    packed: &mut [u8],
+    range: std::ops::RangeInclusive<u32>,
+    apply: impl Fn(u8) -> u8,
+) {
+    let (mut first, last) = (*range.start() as usize, *range.end() as usize);
+    if first & 1 == 1 {
+        let byte = &mut packed[first >> 1];
+        *byte = *byte & 0x0f | apply(*byte >> 4) << 4;
+        first += 1;
+    }
+    let pairs_end = (last + 1) & !1;
+    if first < pairs_end {
+        for byte in &mut packed[first >> 1..pairs_end >> 1] {
+            *byte = apply(*byte & 0x0f) | apply(*byte >> 4) << 4;
         }
     }
-    classes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| pair[0] | pair[1] << 4)
-        .collect()
+    if last & 1 == 0 && last >= first {
+        let byte = &mut packed[last >> 1];
+        *byte = *byte & 0xf0 | apply(*byte & 0x0f);
+    }
 }
 
 static MASK_CLASS_TABLE: std::sync::LazyLock<Box<[u8]>> =
@@ -2669,6 +2688,75 @@ mod deepseek_tests {
                 .map(String::as_str)
                 .collect();
             crate::pre_tokenizers::assert_encodings_match(&ours, &hf, &short);
+        }
+    }
+}
+
+#[cfg(test)]
+mod mask_class_table_tests {
+    use super::*;
+
+    // The table as the flat byte builder produced it before packing in place.
+    fn reference_table() -> Box<[u8]> {
+        use icu_properties::{
+            CodePointMapData, CodePointSetData,
+            props::{GeneralCategory, GeneralCategoryGroup, Script, WhiteSpace},
+        };
+
+        let mut classes = vec![MaskCharClass::Other as u8; 0x110000];
+        let categories = CodePointMapData::<GeneralCategory>::new();
+        for (category, class) in [
+            (GeneralCategory::UppercaseLetter, MaskCharClass::Upper),
+            (GeneralCategory::TitlecaseLetter, MaskCharClass::Upper),
+            (GeneralCategory::LowercaseLetter, MaskCharClass::Lower),
+            (GeneralCategory::ModifierLetter, MaskCharClass::Caseless),
+            (GeneralCategory::OtherLetter, MaskCharClass::Caseless),
+        ] {
+            for range in categories.iter_ranges_for_value(category) {
+                classes[*range.start() as usize..=*range.end() as usize].fill(class as u8);
+            }
+        }
+        for (group, class) in [
+            (GeneralCategoryGroup::Mark, MaskCharClass::Mark),
+            (GeneralCategoryGroup::Number, MaskCharClass::Number),
+        ] {
+            for range in categories.iter_ranges_for_group(group) {
+                classes[*range.start() as usize..=*range.end() as usize].fill(class as u8);
+            }
+        }
+        for range in CodePointSetData::new::<WhiteSpace>().iter_ranges() {
+            classes[*range.start() as usize..=*range.end() as usize]
+                .fill(MaskCharClass::Whitespace as u8);
+        }
+        for range in CodePointMapData::<Script>::new().iter_ranges_for_value(Script::Han) {
+            for class in &mut classes[*range.start() as usize..=*range.end() as usize] {
+                *class |= MASK_HAN;
+            }
+        }
+        classes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| pair[0] | pair[1] << 4)
+            .collect()
+    }
+
+    #[test]
+    fn packed_builder_matches_flat_builder() {
+        assert!(*MASK_CLASS_TABLE == reference_table());
+    }
+
+    #[test]
+    fn update_mask_tags_handles_every_nibble_alignment() {
+        for first in 0..6u32 {
+            for last in first..6 {
+                let mut packed = vec![0x77u8; 4];
+                update_mask_tags(&mut packed, first..=last, |tag| tag & 1);
+                for cp in 0..8u32 {
+                    let tag = packed[cp as usize >> 1] >> ((cp & 1) * 4) & 0x0f;
+                    assert_eq!(tag, if (first..=last).contains(&cp) { 1 } else { 7 });
+                }
+            }
         }
     }
 }
