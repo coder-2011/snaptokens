@@ -704,7 +704,7 @@ mod tests {
             "a\u{0323}\u{0301}",
             "e\u{0302}\u{0323}\u{0301}",
             "o\u{0308}\u{0304}\u{0323}",
-            "\u{03D3}", // GREEK UPSILON WITH ACUTE AND HOOK SYMBOL -> U+03D2 U+0301? Check vs ICU
+            "\u{03D3}", // GREEK UPSILON WITH ACUTE AND HOOK SYMBOL (already NFC; verify vs HF)
             "\u{212B}", // ANGSTROM SIGN -> U+00C5
             "\u{1F71}", // GREEK SMALL LETTER ALPHA WITH OXIA -> U+03AC
             // Pure non-ASCII (already NFC and needing composition)

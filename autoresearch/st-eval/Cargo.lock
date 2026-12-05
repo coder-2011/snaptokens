@@ -344,26 +344,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "icu_normalizer"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12f9cf5f235641ed274641dd81c3f28d870e276763d0797aeeab72317b1c646f"
-dependencies = [
- "icu_collections",
- "icu_normalizer_data",
- "icu_properties",
- "icu_provider",
- "smallvec",
- "zerovec",
-]
-
-[[package]]
-name = "icu_normalizer_data"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1563da1ed3e0b3bf3d74c9b85917ac9c56464d2f57242270c09c9e752f8021a0"
-
-[[package]]
 name = "icu_properties"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -752,7 +732,6 @@ dependencies = [
  "daachorse",
  "dary_heap",
  "fancy-regex",
- "icu_normalizer",
  "icu_properties",
  "libc",
  "memchr",
@@ -761,6 +740,7 @@ dependencies = [
  "serde_json",
  "spm_precompiled",
  "thiserror",
+ "unicode-normalization-alignments",
 ]
 
 [[package]]

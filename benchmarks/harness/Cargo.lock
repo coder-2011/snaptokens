@@ -788,7 +788,6 @@ dependencies = [
  "daachorse 1.0.1",
  "dary_heap",
  "fancy-regex 0.17.0",
- "icu_normalizer 2.2.0",
  "icu_properties 2.2.0",
  "libc",
  "memchr",
@@ -797,6 +796,7 @@ dependencies = [
  "serde_json",
  "spm_precompiled",
  "thiserror 2.0.18",
+ "unicode-normalization-alignments",
 ]
 
 [[package]]
