@@ -337,3 +337,37 @@ def test_transformers_patch_encodes_pairs(tmp_path) -> None:
         assert result["attention_mask"] == expected["attention_mask"]
     finally:
         snaptokens.unpatch_transformers()
+
+
+@pytest.mark.parametrize("direction", ["left", "right"])
+@pytest.mark.parametrize("add_special_tokens", [True, False])
+@pytest.mark.parametrize("kind", ["template", "reordered", "none", "bytelevel"])
+def test_post_process_pair_preserves_padded_metadata(
+    tmp_path, direction, add_special_tokens, kind
+) -> None:
+    config = _pair_template_config()
+    if kind == "reordered":
+        pieces = config["post_processor"]["pair"]
+        config["post_processor"]["pair"] = [pieces[3], pieces[2], pieces[1], pieces[4]]
+    elif kind == "none":
+        config["post_processor"] = None
+    elif kind == "bytelevel":
+        config["post_processor"] = {
+            "type": "ByteLevel", "add_prefix_space": True,
+            "trim_offsets": True, "use_regex": True,
+        }
+    tokenizer = _load(tmp_path, config)
+    reference = _load_reference(config)
+    for processor in (tokenizer, reference):
+        processor.enable_padding(length=4, direction=direction, pad_id=0, pad_type_id=7)
+    inputs = [
+        (processor.encode("a", add_special_tokens=False),
+         processor.encode("b", add_special_tokens=False))
+        for processor in (tokenizer, reference)
+    ]
+    for processor in (tokenizer, reference):
+        processor.no_padding()
+    ours = tokenizer.post_process(*inputs[0], add_special_tokens=add_special_tokens)
+    theirs = reference.post_process(*inputs[1], add_special_tokens=add_special_tokens)
+    for field in ("ids", "type_ids", "special_tokens_mask", "attention_mask"):
+        assert getattr(ours, field) == getattr(theirs, field), field

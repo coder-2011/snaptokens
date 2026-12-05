@@ -12,6 +12,7 @@ use snaptokens::json_structs::{
     LoadError, PaddingParams, PaddingStrategy, PostProcessorConfig, TokenizerJson,
     TruncationParams, TruncationStrategy,
 };
+use snaptokens::post_processors::PostProcessor;
 
 /// Shortest single-row decode whose work justifies releasing the GIL.
 const GIL_RELEASE_MIN_DECODE_IDS: usize = 64;
@@ -1289,19 +1290,79 @@ impl PyTokenizer {
                     "pair post-processing does not support truncation; call no_truncation() first",
                 ));
             }
-            let (first, first_truncated) = {
+            let (first, first_attention, first_mask, first_types, first_truncated) = {
                 let enc = encoding.borrow(py);
-                (enc.ids.clone(), enc.truncated)
+                (
+                    enc.ids.clone(),
+                    enc.attention_mask.to_vec(),
+                    enc.special_tokens_mask.to_vec(),
+                    enc.type_ids.to_vec(),
+                    enc.truncated,
+                )
             };
-            let (second, second_truncated) = {
+            let (second, second_attention, second_mask, second_types, second_truncated) = {
                 let enc = pair.borrow(py);
-                (enc.ids.clone(), enc.truncated)
+                (
+                    enc.ids.clone(),
+                    enc.attention_mask.to_vec(),
+                    enc.special_tokens_mask.to_vec(),
+                    enc.type_ids.to_vec(),
+                    enc.truncated,
+                )
             };
-            let combined = self
-                .read()
+            let state = self.read();
+            // Replay positions through the same processor, not token values: templates
+            // can reorder or duplicate inputs, and token IDs can equal special IDs.
+            // Chained templates need piece-preserving processing (issue #78).
+            let markers = if !matches!(
+                state.inner.post_processor(),
+                Some(PostProcessor::Sequence(_))
+            ) && first_attention.len() == first.len()
+                && first_mask.len() == first.len()
+                && second_attention.len() == second.len()
+                && second_mask.len() == second.len()
+            {
+                let len = first.len().checked_add(second.len());
+                len.and_then(|len| u32::try_from(len).ok()).map(|len| {
+                    let split = first.len() as u32;
+                    state.inner.post_process_pair(
+                        (0..split).collect(),
+                        (split..len).collect(),
+                        add_special_tokens,
+                    )
+                })
+            } else {
+                None
+            };
+            let no_processor = state.inner.post_processor().is_none();
+            let combined = state
                 .inner
                 .post_process_pair(first, second, add_special_tokens);
             let mut processed = PyEncoding::from_processed(combined, 2);
+            if let Some(markers) = markers {
+                let attention: Vec<_> = first_attention
+                    .into_iter()
+                    .chain(second_attention)
+                    .collect();
+                let mask: Vec<_> = first_mask.into_iter().chain(second_mask).collect();
+                let mut output_attention = Vec::with_capacity(markers.ids.len());
+                let mut output_mask = Vec::with_capacity(markers.ids.len());
+                for (id, special) in markers.ids.into_iter().zip(markers.special_tokens_mask) {
+                    if special == 1 {
+                        output_attention.push(1);
+                        output_mask.push(1);
+                    } else {
+                        output_attention.push(attention[id as usize]);
+                        output_mask.push(mask[id as usize]);
+                    }
+                }
+                processed.attention_mask = Metadata::Values(output_attention);
+                processed.special_tokens_mask = Metadata::Values(output_mask);
+            }
+            if no_processor {
+                processed.type_ids =
+                    Metadata::Values(first_types.into_iter().chain(second_types).collect());
+            }
             processed.truncated = first_truncated || second_truncated;
             return Py::new(py, processed);
         }
