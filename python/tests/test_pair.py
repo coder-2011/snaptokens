@@ -371,3 +371,21 @@ def test_post_process_pair_preserves_padded_metadata(
     theirs = reference.post_process(*inputs[1], add_special_tokens=add_special_tokens)
     for field in ("ids", "type_ids", "special_tokens_mask", "attention_mask"):
         assert getattr(ours, field) == getattr(theirs, field), field
+
+
+@pytest.mark.parametrize("first_types,second_types", [([], [0]), ([0], []), ([], [4, 5])])
+def test_post_process_pair_invalid_type_lengths_use_baseline(
+    tmp_path, first_types, second_types
+) -> None:
+    config = _pair_template_config()
+    config["post_processor"] = None
+    tokenizer = _load(tmp_path, config)
+    first = tokenizer.encode("a", add_special_tokens=False)
+    second = tokenizer.encode("b", add_special_tokens=False)
+    first.type_ids = first_types
+    second.type_ids = second_types
+    result = tokenizer.post_process(first, second)
+    assert result.ids == [0, 1]
+    assert result.type_ids == [0, 1]
+    assert result.attention_mask == [1, 1]
+    assert result.special_tokens_mask == [0, 0]

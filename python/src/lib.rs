@@ -1334,7 +1334,9 @@ impl PyTokenizer {
             } else {
                 None
             };
-            let no_processor = state.inner.post_processor().is_none();
+            let no_processor = state.inner.post_processor().is_none()
+                && first_types.len() == first.len()
+                && second_types.len() == second.len();
             let combined = state
                 .inner
                 .post_process_pair(first, second, add_special_tokens);
