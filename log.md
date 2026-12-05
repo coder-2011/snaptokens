@@ -4964,3 +4964,39 @@ Smallest files that need changing: `src/models/bpe.rs` (one line plus a regressi
 Mechanism evidence: debug run printed `" the" id=279 orphan=Some(true) packed_is_seed=false`; a Python replay of the Qwen-3 merges gives `Pair(270, 68, 279)`.
 Acceptance rule: exact HF 0.22.2 output for every vocabulary spelling and corpus window on all 14 models; no material load/RSS regression.
 Rejection rule: any mismatch.
+
+### W5 Python: keep the GIL for short scalar encodes — 2026-12-05
+
+Parent SHA: `63fb511679a84708b39b5d015a478898948a0215`.
+Hypothesis: Releasing and retaking the GIL costs about 100 ns per call, which is 8–25% of a scalar `encode` below 256 bytes; decode already keeps the GIL below 64 IDs.
+Measured hot cost: GPT-OSS repeated input on the parent: `encode("")` 381–396 ns, `encode("a")` 543–550 ns, 16 B 788–802 ns, 128 B 1568–1573 ns, against a 117 ns attribute-call floor.
+Invariant that makes the shorter path exact: The same closure runs either way. Every setter takes the state write lock while holding the GIL, so a reader that holds the GIL can never wait behind a writer.
+Representation being preserved or changed: None.
+Expected winning strata: Single inputs below 256 bytes without a pair.
+Expected adverse strata: Other Python threads wait for the few microseconds a short encode takes.
+Smallest files that need changing: `python/src/lib.rs`.
+Mechanism evidence: Same-binary threshold sweep on a diagnostic build, then fresh-process AB/BA of the committed change.
+Acceptance rule: Stable-ABI imports unchanged; package tests and HF binding parity on CPython 3.9 and 3.12.
+Rejection rule: ABI drift or any parity failure.
+
+Result (stacked with the next card as `cb268535`, one shared 4-vCPU Intel host, fresh processes, AB/BA, two runs per arm): `encode("")` 381–396 → 299 ns (1.30×), `encode("a")` 543–550 → 438–460 ns (1.22×), 16 B 788–802 → 671–688 ns (1.17×), 128 B 1568–1573 → 1384–1418 ns (1.12×); 512 B and 4 KiB unchanged (0.99×, 0.98×). Novel 128 B inputs (4.3–4.5 µs) show no resolvable change.
+
+### W5 Python: share ints for recurring token IDs in `Encoding.ids` — 2026-12-05 (specialist)
+
+Parent SHA: `63fb511679a84708b39b5d015a478898948a0215` (stacked on the GIL change).
+Hypothesis: `Encoding.ids` allocates one Python `int` per token and frees it when the list dies. A small cache of the int last listed per slot lets recurring IDs share one object.
+Measured hot cost: GPT-OSS `encode(4 KiB).ids` on repeated input 49.1–49.9 µs, of which 29.0–29.6 µs is list construction; a novel 1 MiB document takes 17.9–18.8 ms including the list and its release.
+Invariant that makes the shorter path exact: Lists hold equal `int` values in the same order; only the identity of equal ints changes. The cache is taken with `try_lock`, so a finalizer or another thread that lists IDs meanwhile uses the previous path.
+Representation being preserved or changed: 8192 slots of (ID, int), about 128 KiB plus at most 8192 ints, created on first use; stable ABI only, no CPython object layout.
+Expected winning strata: Repeated or hot-vocabulary inputs and long documents.
+Expected adverse strata: Novel short inputs, where a shared int is colder than a freshly allocated one.
+Smallest files that need changing: `python/src/lib.rs`.
+Mechanism evidence: Same-binary switch between plain lists, a full lazy per-ID table and slot caches of 8192 and 32,768 entries.
+Acceptance rule: Stable-ABI imports unchanged; package tests and HF binding parity on CPython 3.9 and 3.12; peak RSS within 1 MiB; no novel-input loss outside run-to-run noise.
+Rejection rule: ABI drift, parity failure, or a confirmed novel-input loss.
+
+Result (`cb268535` against the parent, same protocol): repeated `encode(text).ids` 128 B 3124–3148 → 2149–2195 ns (1.44×), 512 B 5947–5981 → 3997–4013 ns (1.49×), 4 KiB 49.1–49.9 → 30.9–31.0 µs (1.60×; list construction alone 2.14×). Novel input with the list released inside the timed call: 1 MiB 17.9–18.8 → 14.6–15.0 ms (1.25×) with peak RSS 189 → 184 MiB; 128 B 0.99×, 512 B 1.03×, 4 KiB 0.97× (GPT-OSS), 1.01× (Qwen-3), 0.99× (Gemma-3), nested 32×512 B 1.01×, all inside noise. Resident memory after the run is within 2 MiB and peak RSS within 1 MiB everywhere else. Not kept: a full lazy per-ID table (novel 4 KiB 0.91–0.99×, +4 MiB RSS) and a 32,768-slot cache (novel 4 KiB 0.88–0.93×).
+
+Confirmed adverse result, link layout only: decoding lists of 64 or more IDs is slower on this build, `decode(128 B)` 0.93×, `decode(512 B)` 0.92×, `decode(4 KiB)` 11.24 → 12.27 µs (0.92×), `decode_batch(32×1k)` 0.94×; `decode(16 B)` and `decode_batch(64×8)` are unchanged. No decode source changed and `fill_ids`, `extend_ids` and `CompiledDecoder::decode` are byte-identical to the parent; the ID-reading loop in `fill_ids` starts on a 64-byte boundary in the parent and 48 bytes before one here. Rebuilding only the Python crate of the same commit with `-C llvm-args=-align-loops=64` restores decode to 0.98–1.02× of the parent while keeping the gains above (+33 KiB, imports identical). That flag is a build change and is not part of this candidate.
+
+Verification: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings` for both crates and the `--no-default-features` check pass; 147 package tests pass on CPython 3.9.25 and 3.12.3; 330,624 binding comparisons against HF Rust tokenizers 0.22.2 outputs pass on each interpreter (14 models, scalar, nested and flat rows with offsets, decode, JSON and `.st`); the 91 imported stable-ABI symbols are identical to the parent.
