@@ -1,10 +1,14 @@
-use std::{ffi::c_ulong, path::Path, sync::RwLock};
+use std::{
+    ffi::c_ulong,
+    path::Path,
+    sync::{Mutex, RwLock},
+};
 
 use pyo3::exceptions::{PyNotImplementedError, PyTypeError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedStr;
-use pyo3::types::{PyBytes, PyDict, PyIterator, PyList, PyString};
+use pyo3::types::{PyBytes, PyDict, PyInt, PyIterator, PyList, PyString};
 use serde::Serialize;
 use snaptokens::PostProcessed;
 use snaptokens::TruncationDirection as Direction;
@@ -14,6 +18,8 @@ use snaptokens::json_structs::{
 };
 use snaptokens::post_processors::PostProcessor;
 
+/// Shortest single input whose encoding justifies releasing the GIL.
+const GIL_RELEASE_MIN_ENCODE_BYTES: usize = 256;
 /// Shortest single-row decode whose work justifies releasing the GIL.
 const GIL_RELEASE_MIN_DECODE_IDS: usize = 64;
 /// Fewest IDs in a decoded batch that justify releasing the GIL: the size at
@@ -21,6 +27,38 @@ const GIL_RELEASE_MIN_DECODE_IDS: usize = 64;
 const GIL_RELEASE_MIN_DECODE_BATCH_IDS: usize = 2048;
 /// Most IDs reserved ahead for a decoded batch on the strength of its first row.
 const MAX_ID_PREALLOCATION: usize = 1 << 20;
+/// Slots in the cache of Python ints for recently listed token IDs.
+const SHARED_ID_INTS: usize = 1 << 13;
+
+// The int last listed for each slot's token ID, so IDs that recur within and across ID lists
+// share one object instead of allocating and freeing one per token.
+static ID_INTS: Mutex<Vec<(u32, Option<Py<PyInt>>)>> = Mutex::new(Vec::new());
+
+/// Builds the Python list for a row of token IDs.
+fn id_list<'py>(py: Python<'py>, ids: &[u32]) -> PyResult<Bound<'py, PyList>> {
+    // Creating the list can run finalizers that list IDs themselves; they take the plain path.
+    let Ok(mut ints) = ID_INTS.try_lock() else {
+        return PyList::new(py, ids);
+    };
+    if ints.is_empty() {
+        ints.resize_with(SHARED_ID_INTS, || (0, None));
+    }
+    PyList::new(
+        py,
+        ids.iter().map(|&id| {
+            let slot = &mut ints[id as usize % SHARED_ID_INTS];
+            match slot {
+                (shared, Some(int)) if *shared == id => int.clone_ref(py),
+                _ => {
+                    let Ok(int) = id.into_pyobject(py);
+                    let int = int.unbind();
+                    *slot = (id, Some(int.clone_ref(py)));
+                    int
+                }
+            }
+        }),
+    )
+}
 
 #[derive(Clone)]
 enum Metadata<T> {
@@ -121,7 +159,7 @@ impl<T: Copy + PartialEq> Metadata<T> {
 #[pyclass(name = "Encoding", module = "snaptokens._native")]
 pub struct PyEncoding {
     /// Token IDs in this encoded sequence.
-    #[pyo3(get, set)]
+    #[pyo3(set)]
     pub ids: Vec<u32>,
     attention_mask: Metadata<u32>,
     type_ids: Metadata<u32>,
@@ -260,6 +298,12 @@ impl PyEncoding {
     #[pyo3(signature = (ids, attention_mask = None))]
     fn new(ids: Vec<u32>, attention_mask: Option<Vec<u32>>) -> Self {
         Self::make(ids, attention_mask)
+    }
+
+    /// Token IDs in this encoded sequence.
+    #[getter]
+    fn ids<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        id_list(py, &self.ids)
     }
 
     /// Returns one attention-mask value per token.
@@ -1121,31 +1165,36 @@ impl PyTokenizer {
             ));
         }
         // Release state before reacquiring the GIL: a setter may hold the GIL while waiting for state.
-        let encoding = py
-            .allow_threads(|| {
-                let state = self.read();
-                if let Some(pair) = pair.as_deref() {
-                    let processed = state.encode_pair(&input, pair, add_special_tokens)?;
-                    let target = state.pad_target(processed.ids.len());
-                    return Ok(build_encoding(
-                        Processed::Typed(processed),
-                        2,
-                        state.padding.as_ref(),
-                        target,
-                        false,
-                    ));
-                }
-                let (processed, truncated) = state.encode(&input, add_special_tokens)?;
-                let target = state.pad_target(processed.len());
-                Ok::<_, String>(build_encoding(
-                    processed,
-                    1,
+        let encode = || {
+            let state = self.read();
+            if let Some(pair) = pair.as_deref() {
+                let processed = state.encode_pair(&input, pair, add_special_tokens)?;
+                let target = state.pad_target(processed.ids.len());
+                return Ok(build_encoding(
+                    Processed::Typed(processed),
+                    2,
                     state.padding.as_ref(),
                     target,
-                    truncated,
-                ))
-            })
-            .map_err(PyValueError::new_err)?;
+                    false,
+                ));
+            }
+            let (processed, truncated) = state.encode(&input, add_special_tokens)?;
+            let target = state.pad_target(processed.len());
+            Ok::<_, String>(build_encoding(
+                processed,
+                1,
+                state.padding.as_ref(),
+                target,
+                truncated,
+            ))
+        };
+        // A short input keeps the GIL: no setter can wait for state while this thread holds it.
+        let encoding = if pair.is_none() && input.len() < GIL_RELEASE_MIN_ENCODE_BYTES {
+            encode()
+        } else {
+            py.allow_threads(encode)
+        }
+        .map_err(PyValueError::new_err)?;
         Py::new(py, encoding)
     }
 
