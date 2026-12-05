@@ -5000,3 +5000,57 @@ Result (`cb268535` against the parent, same protocol): repeated `encode(text).id
 Confirmed adverse result, link layout only: decoding lists of 64 or more IDs is slower on this build, `decode(128 B)` 0.93×, `decode(512 B)` 0.92×, `decode(4 KiB)` 11.24 → 12.27 µs (0.92×), `decode_batch(32×1k)` 0.94×; `decode(16 B)` and `decode_batch(64×8)` are unchanged. No decode source changed and `fill_ids`, `extend_ids` and `CompiledDecoder::decode` are byte-identical to the parent; the ID-reading loop in `fill_ids` starts on a 64-byte boundary in the parent and 48 bytes before one here. Rebuilding only the Python crate of the same commit with `-C llvm-args=-align-loops=64` restores decode to 0.98–1.02× of the parent while keeping the gains above (+33 KiB, imports identical). That flag is a build change and is not part of this candidate.
 
 Verification: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings` for both crates and the `--no-default-features` check pass; 147 package tests pass on CPython 3.9.25 and 3.12.3; 330,624 binding comparisons against HF Rust tokenizers 0.22.2 outputs pass on each interpreter (14 models, scalar, nested and flat rows with offsets, decode, JSON and `.st`); the 91 imported stable-ABI symbols are identical to the parent.
+
+### Composite compact BPE plus streaming snapshots
+
+- Parent SHA: `0e74d146`, with `77c67204` and `2883ee6d` replayed.
+- Hypothesis: write the compact runtime table directly so load retains the
+  novel-input and memory gain without rebuilding from two old table formats.
+- Cost: the legacy compatibility path validates v5 ranked/adjacency tables and
+  constructs the compact table; the v6 path must not do either.
+- Representation: owned LE ID maps, native grids, filter words and packed
+  occupied cache-line rows. Validate map inverses, row shape, probe reachability,
+  duplicate keys, filters (no false negatives), code ordering, offsets, and
+  payload BLAKE3. No mutable file mapping or unchecked byte reinterpretation.
+- Old v5 BPE and v4 Unigram retain their readers; v7 Unigram rebuilds its matcher.
+- Acceptance/guardrails: full supported pipeline parity, atomic publication,
+  measured .st / JSON / first / novel / warm latency, bytes, and RSS/HWM on
+  five models with matched fresh AB/BA and A/A. GPT-OSS target is <55 ms; report
+  misses or regressions rather than extrapolating from the independent branches.
+
+First composite matched screen (`d1a9a12a`): 12 complete balanced new-v6/v7
+and legacy AB/BA pairs and six rebuild A/A checks before the bounded timing
+hold expired. GPT-OSS 90.64 → 68.18 ms and 79.25 → 34.80 MiB HWM; Qwen-3
+44.59 → 36.66 ms and 40.73 → 22.38 MiB; DeepSeek-V3.2 37.97 → 32.70 ms and
+30.89 → 18.25 MiB; Gemma-3 103.91 → 65.97 ms and 80.10 → 33.91 MiB. BPE
+novel 4/64 KiB speedups span 1.17–1.36×. All 14 fixtures matched HF 0.22.2
+exactly; concurrent creation and checksum recovery passed. GPT-2 file growth,
+under-target GPT-OSS load, and adverse warm/T5 controls block promotion. The
+follow-up compresses empty grid cells and overlaps independently validated
+vocabulary and merge sections with a scoped worker and a serial fallback.
+
+Retained probe-overlap source (`9df3fb83`): matched fresh direct GPT-OSS load
+90.331 → 55.103 ms over 12 AB/BA pairs with six A/A pairs; the separate broader
+five-model eight-pair matrix gave 92.736 → 59.138 ms, 79.096 → 36.158 MiB HWM,
+and 47.227 → 33.639 MiB RSS. It also measured Qwen-3 45.61 → 30.57 ms,
+DeepSeek-V3.2 38.41 → 27.76 ms, Gemma-3 105.21 → 47.27 ms and T5 neutral.
+All 14 exact HF/JSON/v5-v4/v6-v7 comparisons passed (11,594 rows and 17,231,967
+IDs); files shrank 11.56–36.01% and the atomic/recovery checks passed. T5 warm
+64 KiB showed adverse signals; the broad GPT-OSS result did not beat the
+historical 59.1 ms comparator, and neither run met 55 ms. Keep local: no
+promotion, push, or PR. The long partition integration test did not finish
+under bounded runs; do not infer a failure or claim a complete integration pass.
+
+Promotion recheck on `8552d4c2` (includes #84 NFC and #85 decomposition fixes):
+all 14 models again match pinned HF 0.22.2 on JSON, fresh legacy, and new
+snapshots (11,594 rows and 17,231,967 IDs). Atomic creation and recovery passed;
+files were 11.56–36.01% smaller. Six matched AB/BA and three A/A pairs/model
+measured GPT-OSS 90.64 → 56.74 ms, 79.12 → 36.15 MiB load HWM and 47.16 →
+33.72 MiB RSS; Qwen-3 52.72 → 34.80 ms; DeepSeek-V3.2 43.92 → 30.54 ms;
+Gemma-3 105.97 → 46.68 ms; T5-base 64.20 → 63.50 ms. T5 v4 vs v7 in the same
+candidate binary shows warm 64 KiB 1.0025× [0.9902, 1.0287], not a reproduced
+64 KiB wire regression. Strict Clippy (both feature modes) and 218 release
+unit tests passed. Release integration had 43 passes and 10 existing ignores;
+the remaining partition stress test reached the bounded timeout without an
+assertion failure. The 55 ms stretch goal was not a promotion threshold; keep
+that miss, the warm control signals, and the incomplete test visible in review.

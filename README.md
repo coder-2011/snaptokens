@@ -137,9 +137,11 @@ it after editing the JSON. An invalid or unsupported snapshot is rebuilt when
 its JSON source is available. Direct `.st` loads report validation errors without
 rebuilding. JSON-only loading remains read-only.
 
-BPE version 5 stores native lookup and merge tables with a packed vocabulary.
-Unigram version 4 stores vocabulary strings, exact scores, the unknown-token ID,
-and byte-fallback settings, then validates them and rebuilds the matcher on load.
+New BPE version 6 snapshots store a packed vocabulary and the native compact
+merge tables. The loader streams occupied lookup slots and merge buckets into
+owned arrays, with no mapped file references. Unigram version 7 stores packed
+pieces and exact scores, validates them, then rebuilds its matcher. BPE version 5
+and Unigram version 4 snapshots remain readable.
 Both preserve the tokenizer pipeline, including added tokens, normalization,
 pre-tokenization, post-processing and decoding. Python also restores stored
 padding and supported truncation settings. `.st` does not expand support to

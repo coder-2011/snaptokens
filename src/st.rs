@@ -1,7 +1,7 @@
 use std::{
     ffi::{OsStr, OsString},
-    fs::{self, OpenOptions},
-    io::Write,
+    fs::{self, File, OpenOptions},
+    io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -14,16 +14,25 @@ use crate::{
     AddedTokenConfig, DecoderConfig, Error, ModelConfig, NormalizerConfig, PostProcessorConfig,
     PreTokenizerConfig, TokenizerJson,
     json_structs::{LoadError, PaddingParams, TruncationParams},
-    models::{bpe::NativeBpeTables, unigram::UnigramSnapshot},
+    models::{
+        bpe::{Bpe, NativeBpeTables},
+        unigram::UnigramSnapshot,
+    },
 };
+
+pub(crate) mod flat;
+
+use flat::{FlatReader, FlatWriter};
 
 const MAGIC: &[u8; 8] = b"SNAPST\0\0";
 const HEADER_LEN: usize = 52;
 const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-const BPE_VERSION: u32 = 5;
-const UNIGRAM_VERSION: u32 = 4;
+const LEGACY_BPE_VERSION: u32 = 5;
+const LEGACY_UNIGRAM_VERSION: u32 = 4;
+const BPE_VERSION: u32 = 6;
+const UNIGRAM_VERSION: u32 = 7;
 
 #[derive(Deserialize)]
 struct TokenizerParts {
@@ -52,7 +61,8 @@ impl TokenizerParts {
     }
 }
 
-#[derive(Encode, Decode)]
+#[derive(Decode)]
+#[cfg_attr(test, derive(Encode))]
 struct PayloadV3 {
     config_json: Vec<u8>,
     bpe: NativeBpeTables,
@@ -65,7 +75,8 @@ struct PayloadV4 {
 }
 
 enum Payload {
-    Bpe(Box<PayloadV3>),
+    LegacyBpe(Box<PayloadV3>),
+    Bpe(Vec<u8>, Box<Bpe>),
     Unigram(PayloadV4),
 }
 
@@ -96,8 +107,7 @@ pub(crate) fn load_or_create<T, E>(
     let (config, payload) = from_json_bytes(source)?;
     // Publish only after the consumer accepts the complete configuration.
     let tokenizer = construct(config).map_err(LoadError::Construct)?;
-    let encoded = encode_file(&payload)?;
-    write_atomic(&sidecar, &encoded)?;
+    write_atomic(&sidecar, |file| write_flat_file(file, &payload))?;
     Ok(tokenizer)
 }
 
@@ -116,10 +126,7 @@ fn from_json_bytes(source: Vec<u8>) -> Result<(TokenizerJson, Payload), Error> {
     let model: ModelConfig = serde_json::from_value(model_json)?;
     let config = parts.with_model(model);
     let payload = match &config.model {
-        ModelConfig::Bpe(bpe) => Payload::Bpe(Box::new(PayloadV3 {
-            config_json,
-            bpe: NativeBpeTables::from_model(bpe).map_err(Error::Model)?,
-        })),
+        ModelConfig::Bpe(bpe) => Payload::Bpe(config_json, bpe.clone()),
         ModelConfig::Unigram(unigram) => Payload::Unigram(PayloadV4 {
             config_json,
             unigram: UnigramSnapshot::from_model(unigram),
@@ -129,20 +136,39 @@ fn from_json_bytes(source: Vec<u8>) -> Result<(TokenizerJson, Payload), Error> {
 }
 
 fn load_st(path: &Path) -> Result<TokenizerJson, Error> {
-    if fs::metadata(path)?.len() > MAX_FILE_BYTES as u64 {
-        return Err(Error::St("file exceeds the 512 MiB limit".into()));
+    let file = File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut input = BufReader::new(file);
+    let mut header = [0; HEADER_LEN];
+    if len < HEADER_LEN as u64 {
+        return Err(Error::St("file is shorter than its header".into()));
     }
-    let file = fs::read(path)?;
-    decode_file(&file)?.into_config()
+    input.read_exact(&mut header)?;
+    let (version, payload_len) = decode_header_fields(&header, len)?;
+    if matches!(version, BPE_VERSION | UNIGRAM_VERSION) {
+        let payload = read_flat_file(input, version, payload_len, &header[20..])?;
+        return payload.into_config();
+    }
+    let mut bytes = vec![0; payload_len];
+    input.read_exact(&mut bytes)?;
+    if input.read(&mut [0])? != 0 {
+        return Err(Error::St("payload length mismatch".into()));
+    }
+    let payload = decode_legacy(version, &bytes, &header[20..])?;
+    payload.into_config()
 }
 
 impl Payload {
     fn into_config(self) -> Result<TokenizerJson, Error> {
         match self {
-            Self::Bpe(payload) => {
+            Self::LegacyBpe(payload) => {
                 let parts: TokenizerParts = serde_json::from_slice(&payload.config_json)?;
                 let bpe = payload.bpe.into_model().map_err(Error::Model)?;
                 Ok(parts.with_model(ModelConfig::Bpe(Box::new(bpe))))
+            }
+            Self::Bpe(config_json, bpe) => {
+                let parts: TokenizerParts = serde_json::from_slice(&config_json)?;
+                Ok(parts.with_model(ModelConfig::Bpe(bpe)))
             }
             Self::Unigram(payload) => {
                 let parts: TokenizerParts = serde_json::from_slice(&payload.config_json)?;
@@ -153,20 +179,58 @@ impl Payload {
     }
 }
 
-fn encode_file(payload: &Payload) -> Result<Vec<u8>, Error> {
-    match payload {
-        Payload::Bpe(payload) => encode_payload(payload, BPE_VERSION),
-        Payload::Unigram(payload) => encode_payload(payload, UNIGRAM_VERSION),
-    }
+fn write_flat_file(file: &mut (impl Write + Seek), payload: &Payload) -> Result<(), Error> {
+    file.write_all(&[0; HEADER_LEN])?;
+    let mut writer = FlatWriter::new(BufWriter::new(&mut *file));
+    let version = match payload {
+        Payload::LegacyBpe(_) => unreachable!("only newly constructed models are written"),
+        Payload::Bpe(config_json, bpe) => {
+            writer.bytes(config_json)?;
+            bpe.write_flat(&mut writer)?;
+            BPE_VERSION
+        }
+        Payload::Unigram(payload) => {
+            writer.bytes(&payload.config_json)?;
+            payload.unigram.write_flat(&mut writer)?;
+            UNIGRAM_VERSION
+        }
+    };
+    let (len, hash) = writer.finish()?;
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(&encode_header(version, len, hash))?;
+    Ok(())
 }
 
-fn decode_file(file: &[u8]) -> Result<Payload, Error> {
-    let (version, payload) = decode_header(file)?;
-    let decoded = match version {
-        BPE_VERSION => bincode::decode_from_slice(payload, bincode_config())
-            .map(|(decoded, consumed)| (Payload::Bpe(decoded), consumed)),
-        _ => bincode::decode_from_slice(payload, bincode_config())
-            .map(|(decoded, consumed)| (Payload::Unigram(decoded), consumed)),
+fn read_flat_file(
+    input: impl Read,
+    version: u32,
+    len: usize,
+    expected_hash: &[u8],
+) -> Result<Payload, Error> {
+    let mut reader = FlatReader::new(input, len);
+    let config_json = reader.bytes()?;
+    let payload = if version == BPE_VERSION {
+        Payload::Bpe(config_json, Box::new(Bpe::read_flat(&mut reader)?))
+    } else {
+        Payload::Unigram(PayloadV4 {
+            config_json,
+            unigram: UnigramSnapshot::read_flat(&mut reader)?,
+        })
+    };
+    reader.finish(expected_hash)?;
+    Ok(payload)
+}
+
+fn decode_legacy(version: u32, payload: &[u8], expected_hash: &[u8]) -> Result<Payload, Error> {
+    if blake3::hash(payload).as_bytes() != expected_hash {
+        return Err(Error::St("payload checksum mismatch".into()));
+    }
+    let decoded = if version == LEGACY_BPE_VERSION {
+        bincode::decode_from_slice(payload, bincode_config())
+            .map(|(decoded, consumed)| (Payload::LegacyBpe(decoded), consumed))
+    } else {
+        bincode::decode_from_slice(payload, bincode_config())
+            .map(|(decoded, consumed)| (Payload::Unigram(decoded), consumed))
     };
     let (decoded, consumed) =
         decoded.map_err(|error| Error::St(format!("failed to decode payload: {error}")))?;
@@ -176,64 +240,105 @@ fn decode_file(file: &[u8]) -> Result<Payload, Error> {
     Ok(decoded)
 }
 
+fn encode_header(version: u32, len: usize, hash: blake3::Hash) -> [u8; HEADER_LEN] {
+    let mut header = [0; HEADER_LEN];
+    header[0..8].copy_from_slice(MAGIC);
+    header[8..12].copy_from_slice(&version.to_le_bytes());
+    header[12..20].copy_from_slice(&(len as u64).to_le_bytes());
+    header[20..].copy_from_slice(hash.as_bytes());
+    header
+}
+
+fn decode_header_fields(header: &[u8], file_len: u64) -> Result<(u32, usize), Error> {
+    if file_len > MAX_FILE_BYTES as u64 {
+        return Err(Error::St("file exceeds the 512 MiB limit".into()));
+    }
+    if &header[0..8] != MAGIC {
+        return Err(Error::St("unrecognized file magic".into()));
+    }
+    let version = u32::from_le_bytes(header[8..12].try_into().unwrap());
+    if !matches!(
+        version,
+        BPE_VERSION | UNIGRAM_VERSION | LEGACY_BPE_VERSION | LEGACY_UNIGRAM_VERSION
+    ) {
+        return Err(Error::St("unsupported format version".into()));
+    }
+    let len = u64::from_le_bytes(header[12..20].try_into().unwrap());
+    if len != file_len - HEADER_LEN as u64 {
+        return Err(Error::St("payload length mismatch".into()));
+    }
+    Ok((version, len as usize))
+}
+
+fn write_atomic(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let temporary = temporary_path(path)?;
+    // If create_new fails, this name belongs to someone else: do not remove it.
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
+    let result = (|| -> Result<(), Error> {
+        write(&mut file)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+#[cfg(test)]
+fn encode_file(payload: &Payload) -> Result<Vec<u8>, Error> {
+    match payload {
+        Payload::LegacyBpe(payload) => encode_payload(payload, LEGACY_BPE_VERSION),
+        Payload::Bpe(config_json, bpe) => encode_payload(
+            &PayloadV3 {
+                config_json: config_json.clone(),
+                bpe: NativeBpeTables::from_model(bpe).map_err(Error::Model)?,
+            },
+            LEGACY_BPE_VERSION,
+        ),
+        Payload::Unigram(payload) => encode_payload(payload, LEGACY_UNIGRAM_VERSION),
+    }
+}
+
+#[cfg(test)]
 fn encode_payload<P: bincode::Encode>(payload: &P, version: u32) -> Result<Vec<u8>, Error> {
     let mut file = vec![0; HEADER_LEN];
     bincode::encode_into_std_write(payload, &mut file, bincode_config())
         .map_err(|error| Error::St(format!("failed to encode payload: {error}")))?;
-    let payload_len = file.len() - HEADER_LEN;
-    let payload_hash = blake3::hash(&file[HEADER_LEN..]);
-    file[0..8].copy_from_slice(MAGIC);
-    file[8..12].copy_from_slice(&version.to_le_bytes());
-    file[12..20].copy_from_slice(&(payload_len as u64).to_le_bytes());
-    file[20..52].copy_from_slice(payload_hash.as_bytes());
+    let header = encode_header(
+        version,
+        file.len() - HEADER_LEN,
+        blake3::hash(&file[HEADER_LEN..]),
+    );
+    file[..HEADER_LEN].copy_from_slice(&header);
     Ok(file)
 }
 
+#[cfg(test)]
 fn decode_header(file: &[u8]) -> Result<(u32, &[u8]), Error> {
     if file.len() < HEADER_LEN {
         return Err(Error::St("file is shorter than its header".into()));
     }
-    if &file[0..8] != MAGIC {
-        return Err(Error::St("unrecognized file magic".into()));
-    }
-
-    let mut version = [0; 4];
-    version.copy_from_slice(&file[8..12]);
-    let version = u32::from_le_bytes(version);
-    if version != BPE_VERSION && version != UNIGRAM_VERSION {
-        return Err(Error::St("unsupported format version".into()));
-    }
-
-    let mut encoded_len = [0; 8];
-    encoded_len.copy_from_slice(&file[12..20]);
-    let encoded_len = u64::from_le_bytes(encoded_len);
-    if encoded_len != (file.len() - HEADER_LEN) as u64 {
-        return Err(Error::St("payload length mismatch".into()));
-    }
+    let (version, _) = decode_header_fields(&file[..HEADER_LEN], file.len() as u64)?;
     let payload = &file[HEADER_LEN..];
-    if blake3::hash(payload).as_bytes() != &file[20..52] {
+    if blake3::hash(payload).as_bytes() != &file[20..HEADER_LEN] {
         return Err(Error::St("payload checksum mismatch".into()));
     }
-
     Ok((version, payload))
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let temporary = temporary_path(path)?;
-    let result = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temporary, path)
-    })();
-
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result.map_err(Error::Io)
+#[cfg(test)]
+fn decode_file(file: &[u8]) -> Result<Payload, Error> {
+    let (version, payload) = decode_header(file)?;
+    decode_legacy(version, payload, &file[20..HEADER_LEN])
 }
 
 fn temporary_path(path: &Path) -> Result<PathBuf, Error> {
@@ -548,11 +653,98 @@ mod tests {
         }
     }
     #[test]
+    fn flat_and_legacy_files_both_load_directly() {
+        let directory = test_directory("st-wire-versions");
+        let path = directory.join("direct.st");
+        let models = [
+            json!({"type": "BPE", "vocab": {"a": 0, "b": 1, "ab": 2}, "merges": [["a", "b"]]}),
+            json!({"type": "Unigram", "vocab": [["<unk>", 0.0], ["a", -1.0]], "unk_id": 0}),
+        ];
+        for model in models {
+            let source = serde_json::to_vec(&json!({"model": model})).unwrap();
+            let (_, payload) = from_json_bytes(source).unwrap();
+            fs::write(&path, encode_file(&payload).unwrap()).unwrap();
+            let legacy = Tokenizer::load_file_with_st_cache(&path).unwrap();
+            write_atomic(&path, |file| write_flat_file(file, &payload)).unwrap();
+            let flat = Tokenizer::load_file_with_st_cache(&path).unwrap();
+            let bytes = fs::read(&path).unwrap();
+            let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+            assert!(matches!(version, BPE_VERSION | UNIGRAM_VERSION));
+            let ids = legacy.encode("a", false).unwrap();
+            assert_eq!(ids, flat.encode("a", false).unwrap());
+            assert_eq!(
+                legacy.decode(&ids, false).unwrap(),
+                flat.decode(&ids, false).unwrap()
+            );
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn flat_corruption_is_rejected_even_with_a_new_checksum() {
+        let directory = test_directory("st-flat-corrupt");
+        let path = directory.join("direct.st");
+        let (_, payload) = from_json_bytes(serde_json::to_vec(&fixture(true)).unwrap()).unwrap();
+        write_atomic(&path, |file| write_flat_file(file, &payload)).unwrap();
+        let original = fs::read(&path).unwrap();
+        let mut corrupt = original.clone();
+        corrupt[20] ^= 1;
+        fs::write(&path, corrupt).unwrap();
+        assert!(
+            matches!(Tokenizer::load_file_with_st_cache(&path), Err(Error::St(message))
+            if message == "payload checksum mismatch")
+        );
+
+        let mut corrupt = original.clone();
+        corrupt[HEADER_LEN..HEADER_LEN + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let digest = blake3::hash(&corrupt[HEADER_LEN..]);
+        corrupt[20..HEADER_LEN].copy_from_slice(digest.as_bytes());
+        fs::write(&path, corrupt).unwrap();
+        assert!(
+            matches!(Tokenizer::load_file_with_st_cache(&path), Err(Error::St(message))
+            if message == "flat section exceeds the payload length")
+        );
+
+        let mut corrupt = original;
+        let config_len =
+            u32::from_le_bytes(corrupt[HEADER_LEN..HEADER_LEN + 4].try_into().unwrap()) as usize;
+        // Config section, flags, then the vocabulary arena length and bytes.
+        corrupt[HEADER_LEN + 4 + config_len + 4 + 4] = 0xff;
+        let digest = blake3::hash(&corrupt[HEADER_LEN..]);
+        corrupt[20..HEADER_LEN].copy_from_slice(digest.as_bytes());
+        fs::write(&path, corrupt).unwrap();
+        assert!(matches!(
+            Tokenizer::load_file_with_st_cache(&path),
+            Err(Error::Model(_))
+        ));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn failed_snapshot_write_cannot_replace_previous_file() {
+        let directory = test_directory("st-aborted-write");
+        let path = directory.join("direct.st");
+        fs::write(&path, b"old").unwrap();
+        let result = write_atomic(&path, |file| {
+            file.write_all(b"partial bytes")?;
+            Err(Error::St("simulated aborted write".into()))
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn malformed_pipeline_precedes_native_table_validation() {
         let source = serde_json::to_vec(&fixture(true)).unwrap();
-        let (_, Payload::Bpe(mut payload)) = from_json_bytes(source).unwrap() else {
+        let (_, Payload::Bpe(config_json, bpe)) = from_json_bytes(source).unwrap() else {
             unreachable!()
         };
+        let mut payload = Box::new(PayloadV3 {
+            config_json,
+            bpe: NativeBpeTables::from_model(&bpe).unwrap(),
+        });
         let mut tables = bincode::encode_to_vec(&payload.bpe, bincode_config()).unwrap();
         // The arena begins after its fixed-width vector length.
         tables[8] = 0xff;
@@ -561,7 +753,7 @@ mod tests {
             .0;
         payload.config_json = b"[".to_vec();
         assert!(matches!(
-            Payload::Bpe(payload).into_config(),
+            Payload::LegacyBpe(payload).into_config(),
             Err(Error::Json(_))
         ));
     }
