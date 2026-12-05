@@ -1,31 +1,29 @@
 use std::borrow::Cow;
 
-use icu_normalizer::ComposingNormalizerBorrowed;
-
-static NFC_NORMALIZER: ComposingNormalizerBorrowed<'static> =
-    ComposingNormalizerBorrowed::new_nfc();
+use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
 /// First UTF-8 byte value that can introduce a code point `>= U+0300`.
 ///
 /// Every code point in `U+0000..=U+02FF` is assigned (frozen by the Unicode
 /// Stability Policy), already NFC, has `CCC == 0`, starts its NFD with a
-/// `< U+0300` starter, and never combines backwards with a preceding character
-/// (matching ICU4X's `passthrough_cap == 0x0300` for NFC). In valid UTF-8,
-/// characters `< U+0300` encode exclusively with bytes `< 0xCC` (`0x00..=0x7F`
-/// or `0xC2..=0xCB` followed by `0x80..=0xBF`), while every character
-/// `>= U+0300` begins with a lead byte `>= 0xCC` (`0xCC..=0xF4`).
+/// `< U+0300` starter, and never combines backwards with a preceding character.
+/// In valid UTF-8, characters `< U+0300` encode exclusively with bytes
+/// `< 0xCC` (`0x00..=0x7F` or `0xC2..=0xCB` followed by `0x80..=0xBF`), while
+/// every character `>= U+0300` begins with a lead byte `>= 0xCC`
+/// (`0xCC..=0xF4`).
 const NFC_PASSTHROUGH_BYTE_BOUND: u8 = 0xCC;
 
 /// Maximum gap of `< 0xCC` bytes between two `>= 0xCC` runs before splitting
-/// into separate ICU4X calls. Coalescing short gaps keeps dense non-ASCII text
-/// with spaces/punctuation in a single ICU4X call while skipping long ASCII and
+/// into separate NFC island passes. Coalescing short gaps keeps dense non-ASCII
+/// text with spaces/punctuation in a single pass while skipping long ASCII and
 /// Latin spans at SIMD speed.
 const ISLAND_COALESCE_GAP: usize = 32;
 
 /// NFC (Canonical Decomposition, followed by Canonical Composition) normalizer.
 ///
-/// Applies Unicode NFC normalization to the input text. If the input is already
-/// in NFC form the original string is returned without allocation.
+/// Applies Unicode NFC normalization matching Hugging Face `tokenizers`
+/// (`unicode-normalization-alignments` 0.1.12 / Unicode 9.0.0). If the input is
+/// already in NFC form the original string is returned without allocation.
 #[derive(Debug)]
 pub struct Nfc;
 
@@ -34,7 +32,7 @@ impl Nfc {
     ///
     /// Returns `Cow::Borrowed` when the input is already NFC, avoiding
     /// allocation. Uses SIMD scanning to skip `< U+0300` (ASCII and
-    /// Latin-1/Extended-A/B) runs, invoking ICU4X only on islands containing
+    /// Latin-1/Extended-A/B) runs, normalizing only islands containing
     /// code points `>= U+0300` (plus one preceding `< U+0300` character).
     #[inline]
     pub fn normalize<'a>(&self, input: &'a str) -> Cow<'a, str> {
@@ -90,13 +88,14 @@ fn normalize_with_islands(input: &str, mut pos: usize) -> Cow<'_, str> {
         };
 
         let island = &input[island_start..island_end];
-        let (head, tail) = NFC_NORMALIZER.split_normalized(island);
-        if !tail.is_empty() {
-            let out = output.get_or_insert_with(|| String::with_capacity(len));
-            out.push_str(&input[copied_up_to..island_start]);
-            out.push_str(head);
-            let _ = NFC_NORMALIZER.normalize_to(tail, out);
-            copied_up_to = island_end;
+        if is_nfc_quick(island.chars()) != IsNormalized::Yes {
+            normalize_island(
+                input,
+                island_start,
+                island_end,
+                &mut output,
+                &mut copied_up_to,
+            );
         }
 
         cursor = island_end;
@@ -112,6 +111,51 @@ fn normalize_with_islands(input: &str, mut pos: usize) -> Cow<'_, str> {
             Cow::Owned(out)
         }
         None => Cow::Borrowed(input),
+    }
+}
+
+fn normalize_island(
+    input: &str,
+    island_start: usize,
+    island_end: usize,
+    output: &mut Option<String>,
+    copied_up_to: &mut usize,
+) {
+    let island = &input[island_start..island_end];
+    let mut orig = island.char_indices();
+    let mut norm = island.nfc();
+    loop {
+        match (orig.next(), norm.next()) {
+            (Some((byte_idx, orig_ch)), Some((norm_ch, _))) => {
+                if orig_ch != norm_ch {
+                    let out = output.get_or_insert_with(|| String::with_capacity(input.len()));
+                    out.push_str(&input[*copied_up_to..island_start + byte_idx]);
+                    out.push(norm_ch);
+                    for (ch, _) in norm {
+                        out.push(ch);
+                    }
+                    *copied_up_to = island_end;
+                    return;
+                }
+            }
+            (None, None) => return,
+            (Some((byte_idx, _)), None) => {
+                let out = output.get_or_insert_with(|| String::with_capacity(input.len()));
+                out.push_str(&input[*copied_up_to..island_start + byte_idx]);
+                *copied_up_to = island_end;
+                return;
+            }
+            (None, Some((norm_ch, _))) => {
+                let out = output.get_or_insert_with(|| String::with_capacity(input.len()));
+                out.push_str(&input[*copied_up_to..island_end]);
+                out.push(norm_ch);
+                for (ch, _) in norm {
+                    out.push(ch);
+                }
+                *copied_up_to = island_end;
+                return;
+            }
+        }
     }
 }
 
@@ -572,25 +616,17 @@ mod tests {
 
     fn assert_nfc_matches_reference(input: &str) {
         let actual = Nfc.normalize(input);
-        let icu_ref = NFC_NORMALIZER.normalize(input);
-        assert_eq!(actual, icu_ref, "mismatch vs icu_normalizer for {input:?}");
-        assert_eq!(
-            matches!(actual, Cow::Borrowed(_)),
-            matches!(icu_ref, Cow::Borrowed(_)),
-            "Cow::Borrowed mismatch for {input:?}"
-        );
-        assert_eq!(
-            matches!(actual, Cow::Borrowed(_)),
-            input == icu_ref.as_ref(),
-            "Borrowed invariant mismatch for {input:?}"
-        );
-
         let mut hf_str = tokenizers::NormalizedString::from(input);
         tokenizers::normalizers::NFC.normalize(&mut hf_str).unwrap();
         assert_eq!(
             actual.as_ref(),
             hf_str.get(),
             "mismatch vs HF for {input:?}"
+        );
+        assert_eq!(
+            matches!(actual, Cow::Borrowed(_)),
+            input == hf_str.get(),
+            "Borrowed invariant mismatch for {input:?}"
         );
     }
 
@@ -692,7 +728,7 @@ mod tests {
     }
 
     #[test]
-    fn exhaustive_passthrough_bound_matches_icu() {
+    fn exhaustive_passthrough_bound_and_all_scalars_match_hf() {
         // Every code point `< 0x0300` must be NFC-normalized and have all UTF-8 bytes `< 0xCC`.
         let mut all_lt_300 = String::new();
         for cp in 0u32..0x0300 {
@@ -706,12 +742,16 @@ mod tests {
                     .all(|&b| b < NFC_PASSTHROUGH_BYTE_BOUND),
                 "U+{cp:04X} had byte >= 0xCC"
             );
-            assert!(NFC_NORMALIZER.is_normalized(encoded), "U+{cp:04X} not NFC");
+            assert_eq!(
+                is_nfc_quick(encoded.chars()),
+                IsNormalized::Yes,
+                "U+{cp:04X} quick-check not Yes"
+            );
             all_lt_300.push(ch);
         }
         assert_nfc_matches_reference(&all_lt_300);
 
-        // Pair every `< 0x0300` char with representative combining marks (`U+0300..=U+0345`).
+        // Pair every `< 0x0300` char with representative combining marks.
         for cp in 0u32..0x0300 {
             let ch = char::from_u32(cp).unwrap();
             let mut s = String::with_capacity(64);
@@ -721,17 +761,154 @@ mod tests {
                 s.push(ch);
                 s.push(mark);
                 s.push('q');
-                let actual = Nfc.normalize(&s);
-                let reference = NFC_NORMALIZER.normalize(&s);
-                assert_eq!(actual, reference, "pair U+{cp:04X} + U+{:04X}", mark as u32);
-                assert_eq!(
-                    matches!(actual, Cow::Borrowed(_)),
-                    matches!(reference, Cow::Borrowed(_)),
-                    "Cow mismatch for U+{cp:04X} + U+{:04X}",
-                    mark as u32
-                );
+                assert_nfc_matches_reference(&s);
             }
         }
+
+        // Every Unicode scalar value must match HF's NFC output and Cow::Borrowed invariant.
+        let mut buf = [0u8; 4];
+        let mut expected = String::with_capacity(16);
+        for ch in '\u{0000}'..='\u{10FFFF}' {
+            let s = ch.encode_utf8(&mut buf);
+            let actual = Nfc.normalize(s);
+            expected.clear();
+            for (c, _) in s.nfc() {
+                expected.push(c);
+            }
+            assert_eq!(
+                actual.as_ref(),
+                expected.as_str(),
+                "scalar U+{:04X}",
+                ch as u32
+            );
+            assert_eq!(
+                matches!(actual, Cow::Borrowed(_)),
+                s == expected.as_str(),
+                "Cow mismatch for U+{:04X}",
+                ch as u32
+            );
+        }
+    }
+
+    #[test]
+    fn hf_unicode9_parity_todhri_nag_mundari_and_controls() {
+        // Issue #79 regressions: Unicode 15/16 additions must stay uncomposed/unreordered
+        // to match HF tokenizers 0.22.2 (unicode-normalization-alignments 0.1.12 / UCD 9.0.0).
+        let long_ascii = "x".repeat(64);
+        let unchanged = [
+            "\u{105D2}\u{0307}",  // Todhri (Unicode 16.0): must NOT compose to U+105C9
+            "a\u{1E4EC}\u{0300}", // Nag Mundari (Unicode 15.0): must NOT reorder/compose
+            "\u{105C9}",          // Precomposed Todhri control
+            "prefix \u{105D2}\u{0307} mid a\u{1E4EC}\u{0300} suffix",
+            long_ascii.as_str(),
+        ];
+        for case in unchanged {
+            let actual = Nfc.normalize(case);
+            assert_eq!(actual.as_ref(), case, "unexpected change for {case:?}");
+            assert!(
+                matches!(actual, Cow::Borrowed(_)),
+                "expected Borrowed for {case:?}"
+            );
+            assert_nfc_matches_reference(case);
+        }
+
+        // Negative controls where NFC MUST compose or reorder, including mixed with Issue #79 cases.
+        let long_mixed = format!(
+            "{}a\u{1E4EC}\u{0300}{}e\u{0301}",
+            "x".repeat(40),
+            "y".repeat(40)
+        );
+        let mixed = [
+            "e\u{0301}",
+            "a\u{0323}\u{0300}",
+            "\u{00C0}\u{0323}",
+            "\u{1100}\u{1161}\u{11A8}",
+            "\u{105D2}\u{0307} e\u{0301} a\u{1E4EC}\u{0300}",
+            "e\u{0301}\u{105D2}\u{0307}a\u{1E4EC}\u{0300}e\u{0301}",
+            long_mixed.as_str(),
+        ];
+        for case in mixed {
+            assert_nfc_matches_reference(case);
+        }
+    }
+
+    #[test]
+    fn hf_unicode9_parity_end_to_end_tokenizer_ids() {
+        use tokenizers::models::bpe::{BPE, Vocab};
+        use tokenizers::pre_tokenizers::byte_level::ByteLevel;
+
+        // Byte-ID BPE vocabulary with no merges, ByteLevel (no regex, no prefix space), and NFC.
+        let mut bs: Vec<u32> = (33..=126).collect();
+        bs.extend(161..=172);
+        bs.extend(174..=255);
+        let mut vocab = Vocab::default();
+        let mut extra = 0u32;
+        for b in 0u32..256 {
+            let ch = if bs.contains(&b) {
+                char::from_u32(b).unwrap()
+            } else {
+                let c = char::from_u32(256 + extra).unwrap();
+                extra += 1;
+                c
+            };
+            vocab.insert(ch.to_string(), b);
+        }
+        let mut hf = tokenizers::Tokenizer::new(BPE::new(vocab, vec![]));
+        hf.with_normalizer(Some(tokenizers::normalizers::NFC));
+        hf.with_pre_tokenizer(Some(ByteLevel::new(false, false, false)));
+
+        let json_str = hf.to_string(false).unwrap();
+        let json_val: serde_json::Value = serde_json::from_str(&json_str).unwrap();
+        let snap_json = crate::Tokenizer::from_json(json_val).unwrap();
+
+        // Also verify `.st` snapshot roundtrip.
+        let tmp_dir =
+            std::env::temp_dir().join(format!("snaptokens-nfc-issue79-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let json_path = tmp_dir.join("tokenizer.json");
+        let st_path = tmp_dir.join("tokenizer.st");
+        let _ = std::fs::remove_file(&st_path);
+        std::fs::write(&json_path, &json_str).unwrap();
+        let snap_st_build = crate::Tokenizer::load_file_with_st_cache(&json_path).unwrap();
+        let snap_st_load = crate::Tokenizer::load_file_with_st_cache(&st_path).unwrap();
+
+        let cases = [
+            "e\u{0301}",
+            "\u{105D2}\u{0307}",
+            "\u{105C9}",
+            "a\u{1E4EC}\u{0300}",
+            "prefix \u{105D2}\u{0307} e\u{0301} a\u{1E4EC}\u{0300} \u{1100}\u{1161}\u{11A8}",
+        ];
+        let expected: Vec<Vec<u32>> = cases
+            .iter()
+            .map(|s| hf.encode(*s, false).unwrap().get_ids().to_vec())
+            .collect();
+
+        for (label, tok) in [
+            ("json", &snap_json),
+            ("st-build", &snap_st_build),
+            ("st-load", &snap_st_load),
+        ] {
+            for (s, exp) in cases.iter().zip(&expected) {
+                assert_eq!(tok.encode(s, false).unwrap(), *exp, "{label} scalar {s:?}");
+            }
+            assert_eq!(
+                tok.encode_batch(&cases, false).unwrap(),
+                expected,
+                "{label} batch"
+            );
+            let (flat_ids, lengths) = tok.encode_batch_ragged(&cases, false).unwrap();
+            let mut offset = 0;
+            let mut rows = Vec::with_capacity(lengths.len());
+            for len in lengths {
+                rows.push(flat_ids[offset..offset + len].to_vec());
+                offset += len;
+            }
+            assert_eq!(offset, flat_ids.len(), "{label} ragged total len");
+            assert_eq!(rows, expected, "{label} ragged");
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
