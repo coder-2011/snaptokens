@@ -727,7 +727,7 @@ impl FlatCache {
     }
 
     #[inline(always)]
-    fn prefetch_direct(&self, slot: *const DirectCacheSlot) {
+    fn prefetch_direct<T>(&self, slot: *const T) {
         #[cfg(target_arch = "aarch64")]
         unsafe {
             core::arch::asm!(
@@ -3398,12 +3398,37 @@ impl Bpe {
     }
 
     fn prepare_fused_cache(&self, cache: &mut FlatCache) {
+        let parallel = cache.direct_cache.len() == PARALLEL_DIRECT_CACHE_SIZE;
         cache.bind(self.id);
-        for &(key, id) in self.fused_cache_seeds.iter().rev() {
+        // Seeds land in random slots of tables far larger than the CPU caches, so each pass
+        // prefetches the slot of a seed it reaches a few iterations later.
+        const AHEAD: usize = 32;
+        let seeds = &self.fused_cache_seeds;
+        let ahead = |index: usize| index.checked_sub(AHEAD).map(|index| seeds[index].0);
+        for (index, &(key, id)) in seeds.iter().enumerate().rev() {
+            if let Some(next) = ahead(index) {
+                cache.prefetch_direct(
+                    cache
+                        .direct_cache
+                        .as_ptr()
+                        .wrapping_add(cache.direct_index(next)),
+                );
+            }
             cache.insert_direct(key, &[id]);
         }
-        if cache.direct_cache.len() == PARALLEL_DIRECT_CACHE_SIZE {
-            for &(key, id) in self.fused_cache_seeds.iter().rev() {
+        let prefetch_probed = |cache: &FlatCache, index: usize| {
+            if let Some(next) = ahead(index) {
+                cache.prefetch_direct(
+                    cache
+                        .probed_cache
+                        .as_ptr()
+                        .wrapping_add(probed_cache_index(next)),
+                );
+            }
+        };
+        if parallel {
+            for (index, &(key, id)) in seeds.iter().enumerate().rev() {
+                prefetch_probed(cache, index);
                 // SAFETY: direct_index masks into the fixed power-of-two direct cache.
                 let slot = unsafe { cache.direct_cache.get_unchecked(cache.direct_index(key)) };
                 if slot.key != [key as u64, (key >> 64) as u64] {
@@ -3411,7 +3436,8 @@ impl Bpe {
                 }
             }
         } else {
-            for &(key, id) in self.fused_cache_seeds.iter().rev() {
+            for (index, &(key, id)) in seeds.iter().enumerate().rev() {
+                prefetch_probed(cache, index);
                 if id as usize >= FUSED_CACHE_PROBED_SEED_LIMIT {
                     continue;
                 }
