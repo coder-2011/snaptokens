@@ -1290,6 +1290,37 @@ impl PyTokenizer {
                     "pair post-processing does not support truncation; call no_truncation() first",
                 ));
             }
+            // Standard freshly encoded rows carry repeated attention=1 and
+            // special=0. Their output metadata is already produced by the core
+            // post-processor, so position replay is unnecessary.
+            let trivial_meta = |enc: &PyEncoding| {
+                matches!(enc.attention_mask, Metadata::Repeated { value: 1, len } if len == enc.ids.len())
+                    && matches!(enc.special_tokens_mask, Metadata::Repeated { value: 0, len } if len == enc.ids.len())
+            };
+            let trivial_inputs =
+                trivial_meta(&encoding.borrow(py)) && trivial_meta(&pair.borrow(py));
+            if trivial_inputs {
+                let first = encoding.borrow(py);
+                let second = pair.borrow(py);
+                let state = self.read();
+                let mut combined = state.inner.post_process_pair(
+                    first.ids.clone(),
+                    second.ids.clone(),
+                    add_special_tokens,
+                );
+                if state.inner.post_processor().is_none() {
+                    let first_types = first.type_ids.to_vec();
+                    let second_types = second.type_ids.to_vec();
+                    if first_types.len() == first.ids.len()
+                        && second_types.len() == second.ids.len()
+                    {
+                        combined.type_ids = first_types.into_iter().chain(second_types).collect();
+                    }
+                }
+                let mut processed = PyEncoding::from_processed(combined, 2);
+                processed.truncated = first.truncated || second.truncated;
+                return Py::new(py, processed);
+            }
             let (first, first_attention, first_mask, first_types, first_truncated) = {
                 let enc = encoding.borrow(py);
                 (
