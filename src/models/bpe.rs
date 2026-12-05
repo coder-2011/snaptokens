@@ -1905,7 +1905,8 @@ fn reduce_decomposition_tokens(
             return Decomposition::Pair(tokens[0], tokens[1], best_new);
         }
         tokens[best_pos] = best_new;
-        tokens.copy_within(best_pos + 1..len, best_pos);
+        // Drop the merged right symbol; the new token stays at `best_pos`.
+        tokens.copy_within(best_pos + 2..len, best_pos + 1);
         len -= 1;
     }
 }
@@ -3517,6 +3518,38 @@ mod tests {
         let bpe = Bpe::build(&vocab, merge_map, false, false).unwrap();
 
         assert_eq!(bpe.next_match("ab"), None);
+    }
+
+    #[test]
+    fn multi_merge_tokens_are_exact_tokens_and_fused_seeds() {
+        // `abc` needs two merges; `bcd` is reachable only through `b c` and `bc d`.
+        let vocab: Vocab = [
+            ("a", 0),
+            ("b", 1),
+            ("c", 2),
+            ("d", 3),
+            ("ab", 4),
+            ("abc", 5),
+            ("bc", 6),
+            ("bcd", 7),
+        ]
+        .into_iter()
+        .map(|(text, token)| (text.to_string(), token))
+        .collect();
+        let merge_map = HashMap::from([
+            ((0, 1), (0, 4)),
+            ((4, 2), (1, 5)),
+            ((1, 2), (2, 6)),
+            ((6, 3), (3, 7)),
+        ]);
+        let bpe = Bpe::build(&vocab, merge_map, false, false).unwrap();
+
+        for (text, token) in [("abc", 5), ("bcd", 7)] {
+            assert_eq!(bpe.next_match(text), Some(token));
+            assert_eq!(ids(&bpe, text).unwrap(), vec![token]);
+            let key = pack_short_key(text).unwrap();
+            assert!(bpe.fused_cache_seeds.contains(&(key, token)));
+        }
     }
 
     #[test]
