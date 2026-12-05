@@ -1153,3 +1153,5 @@ pub(super) fn min_key_u64<const N: usize>(keys: &[u64; N], len: usize) -> u64 {
     }
     acc[0].min(acc[1]).min(acc[2]).min(acc[3])
 }
+
+mod snapshot;

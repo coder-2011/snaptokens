@@ -126,6 +126,7 @@ fn parse_byte_fallback_prefix(bytes: &[u8]) -> Option<u8> {
     u8::from_str_radix(digits, 16).ok()
 }
 
+#[cfg(test)]
 #[inline(always)]
 fn pack_pair(t1: u32, t2: u32) -> u64 {
     (t1 as u64) << 32 | t2 as u64

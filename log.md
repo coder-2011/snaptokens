@@ -4964,3 +4964,43 @@ Smallest files that need changing: `src/models/bpe.rs` (one line plus a regressi
 Mechanism evidence: debug run printed `" the" id=279 orphan=Some(true) packed_is_seed=false`; a Python replay of the Qwen-3 merges gives `Pair(270, 68, 279)`.
 Acceptance rule: exact HF 0.22.2 output for every vocabulary spelling and corpus window on all 14 models; no material load/RSS regression.
 Rejection rule: any mismatch.
+
+### Composite compact BPE plus streaming snapshots
+
+- Parent SHA: `0e74d146`, with `77c67204` and `2883ee6d` replayed.
+- Hypothesis: write the compact runtime table directly so load retains the
+  novel-input and memory gain without rebuilding from two old table formats.
+- Cost: the legacy compatibility path validates v5 ranked/adjacency tables and
+  constructs the compact table; the v6 path must not do either.
+- Representation: owned LE ID maps, native grids, filter words and packed
+  occupied cache-line rows. Validate map inverses, row shape, probe reachability,
+  duplicate keys, filters (no false negatives), code ordering, offsets, and
+  payload BLAKE3. No mutable file mapping or unchecked byte reinterpretation.
+- Old v5 BPE and v4 Unigram retain their readers; v7 Unigram rebuilds its matcher.
+- Acceptance/guardrails: full supported pipeline parity, atomic publication,
+  measured .st / JSON / first / novel / warm latency, bytes, and RSS/HWM on
+  five models with matched fresh AB/BA and A/A. GPT-OSS target is <55 ms; report
+  misses or regressions rather than extrapolating from the independent branches.
+
+First composite matched screen (`d1a9a12a`): 12 complete balanced new-v6/v7
+and legacy AB/BA pairs and six rebuild A/A checks before the bounded timing
+hold expired. GPT-OSS 90.64 → 68.18 ms and 79.25 → 34.80 MiB HWM; Qwen-3
+44.59 → 36.66 ms and 40.73 → 22.38 MiB; DeepSeek-V3.2 37.97 → 32.70 ms and
+30.89 → 18.25 MiB; Gemma-3 103.91 → 65.97 ms and 80.10 → 33.91 MiB. BPE
+novel 4/64 KiB speedups span 1.17–1.36×. All 14 fixtures matched HF 0.22.2
+exactly; concurrent creation and checksum recovery passed. GPT-2 file growth,
+under-target GPT-OSS load, and adverse warm/T5 controls block promotion. The
+follow-up compresses empty grid cells and overlaps independently validated
+vocabulary and merge sections with a scoped worker and a serial fallback.
+
+Retained probe-overlap source (`9df3fb83`): matched fresh direct GPT-OSS load
+90.331 → 55.103 ms over 12 AB/BA pairs with six A/A pairs; the separate broader
+five-model eight-pair matrix gave 92.736 → 59.138 ms, 79.096 → 36.158 MiB HWM,
+and 47.227 → 33.639 MiB RSS. It also measured Qwen-3 45.61 → 30.57 ms,
+DeepSeek-V3.2 38.41 → 27.76 ms, Gemma-3 105.21 → 47.27 ms and T5 neutral.
+All 14 exact HF/JSON/v5-v4/v6-v7 comparisons passed (11,594 rows and 17,231,967
+IDs); files shrank 11.56–36.01% and the atomic/recovery checks passed. T5 warm
+64 KiB showed adverse signals; the broad GPT-OSS result did not beat the
+historical 59.1 ms comparator, and neither run met 55 ms. Keep local: no
+promotion, push, or PR. The long partition integration test did not finish
+under bounded runs; do not infer a failure or claim a complete integration pass.

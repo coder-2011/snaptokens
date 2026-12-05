@@ -1,13 +1,21 @@
-use bincode::{Decode, Encode};
+use bincode::Decode;
+#[cfg(test)]
+use bincode::Encode;
+
+mod flat;
 
 use super::{
     BigramBridgeTable, Bpe, CompactMergeTable, CrossThreadCache, EMPTY_KEY, EMPTY_VOCAB_HASH,
-    ExactTokenMatcher, ExactTokenTrie, INVALID_TOKEN, PackedVocabulary, Result, TokenId,
-    VocabLookup, next_bpe_id, pack_pair, pair_slot,
+    ExactTokenMatcher, ExactTokenTrie, INVALID_TOKEN, PackedVocabulary, Result, VocabLookup,
+    next_bpe_id, pair_slot,
 };
 
+#[cfg(test)]
+use super::{TokenId, pack_pair};
+
 // Persist encode tables in wire order; only this module can interpret unchecked fields.
-#[derive(Encode, Decode)]
+#[derive(Decode)]
+#[cfg_attr(test, derive(Encode))]
 pub(crate) struct NativeBpeTables {
     token_bytes: Vec<u8>,
     token_offsets: Vec<u32>,
@@ -35,6 +43,7 @@ pub(crate) struct NativeBpeTables {
 }
 
 impl NativeBpeTables {
+    #[cfg(test)]
     pub(crate) fn from_model(model: &Bpe) -> Result<Self> {
         let is_orphan = match &model.matcher {
             ExactTokenMatcher::Direct(flags) => flags.iter().map(|&flag| u8::from(flag)).collect(),
@@ -334,54 +343,104 @@ impl NativeBpeTables {
             }
         }
 
-        let matcher = if let Some(trie) = exact_token_trie {
-            ExactTokenMatcher::Trie(trie.validate_with(vocab_size, &is_orphan, |token| {
-                packed_vocabulary.bytes_at(token)
-            })?)
-        } else {
-            ExactTokenMatcher::Direct(is_orphan)
-        };
-
-        let mut byte_fallback_ids = [INVALID_TOKEN; 256];
-        byte_fallback_ids.copy_from_slice(&byte_fallback_token_ids);
-        let mut single_char = [INVALID_TOKEN; 128];
-        single_char.copy_from_slice(&bmp_char_token[..128]);
-        let token_lens = (0..vocab_size)
-            .map(|token| {
-                let len = packed_vocabulary.len_at(token);
-                u16::try_from(len)
-                    .map(|len| len.min(u8::MAX as u16) as u8)
-                    .map_err(|_| format!("token {token} length {len} exceeds u16::MAX"))
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let bridgeable: [u64; 1024] = bridgeable
-            .try_into()
-            .map_err(|_| "invalid .st bridge table")?;
-        Ok(Bpe {
-            id: next_bpe_id(),
-            matcher,
+        finish_model(ModelParts {
             unmerge_map,
-            token_lens: token_lens.into(),
-            cross_thread_cache: CrossThreadCache::new(),
-            fused_cross_thread_cache: CrossThreadCache::new(),
-            packed_vocabulary,
-            vocab_lookup,
-            bmp_char_token,
+            is_orphan,
             byte_to_initial_token: byte_to_initial,
-            byte_fallback_token_ids: byte_fallback_ids,
-            single_char_token: single_char,
-            merges,
+            byte_fallback_token_ids: byte_fallback_token_ids.try_into().unwrap(),
             ranked_merges,
             fused_cache_seeds,
             ignore_merges,
             byte_fallback,
-            bigram_bridge_table: BigramBridgeTable {
-                bridgeable: Box::new(bridgeable),
-            },
+            bridgeable,
+            exact_token_trie,
+            bmp_char_token,
+            packed_vocabulary,
+            vocab_lookup,
+            merges,
         })
     }
 }
 
+struct ModelParts {
+    unmerge_map: Vec<(u32, u32)>,
+    is_orphan: Vec<bool>,
+    byte_to_initial_token: [u32; 256],
+    byte_fallback_token_ids: [u32; 256],
+    ranked_merges: bool,
+    fused_cache_seeds: Vec<(u128, u32)>,
+    ignore_merges: bool,
+    byte_fallback: bool,
+    bridgeable: Vec<u64>,
+    exact_token_trie: Option<ExactTokenTrie>,
+    bmp_char_token: Box<[u32]>,
+    packed_vocabulary: PackedVocabulary,
+    vocab_lookup: VocabLookup,
+    merges: CompactMergeTable,
+}
+
+fn finish_model(parts: ModelParts) -> Result<Bpe> {
+    let ModelParts {
+        unmerge_map,
+        is_orphan,
+        byte_to_initial_token,
+        byte_fallback_token_ids,
+        ranked_merges,
+        fused_cache_seeds,
+        ignore_merges,
+        byte_fallback,
+        bridgeable,
+        exact_token_trie,
+        bmp_char_token,
+        packed_vocabulary,
+        vocab_lookup,
+        merges,
+    } = parts;
+    let vocab_size = packed_vocabulary.len();
+    let matcher = if let Some(trie) = exact_token_trie {
+        ExactTokenMatcher::Trie(trie.validate_with(vocab_size, &is_orphan, |token| {
+            packed_vocabulary.bytes_at(token)
+        })?)
+    } else {
+        ExactTokenMatcher::Direct(is_orphan)
+    };
+
+    let mut single_char = [INVALID_TOKEN; 128];
+    single_char.copy_from_slice(&bmp_char_token[..128]);
+    let token_lens = (0..vocab_size)
+        .map(|token| {
+            let len = packed_vocabulary.len_at(token);
+            u16::try_from(len)
+                .map(|len| len.min(u8::MAX as u16) as u8)
+                .map_err(|_| format!("token {token} length {len} exceeds u16::MAX"))
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let bridgeable: [u64; 1024] = bridgeable
+        .try_into()
+        .map_err(|_| "invalid .st bridge table")?;
+    Ok(Bpe {
+        id: next_bpe_id(),
+        matcher,
+        unmerge_map,
+        token_lens: token_lens.into(),
+        cross_thread_cache: CrossThreadCache::new(),
+        fused_cross_thread_cache: CrossThreadCache::new(),
+        packed_vocabulary,
+        vocab_lookup,
+        bmp_char_token,
+        byte_to_initial_token,
+        byte_fallback_token_ids,
+        single_char_token: single_char,
+        merges,
+        ranked_merges,
+        fused_cache_seeds,
+        ignore_merges,
+        byte_fallback,
+        bigram_bridge_table: BigramBridgeTable {
+            bridgeable: Box::new(bridgeable),
+        },
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
