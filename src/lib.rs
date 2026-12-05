@@ -177,6 +177,8 @@ pub struct Tokenizer {
     compiled_decoder: OnceLock<Option<CompiledDecoder>>,
     // Kept after the compiled decoder so this stream-only key stays off its hot path.
     decode_identity: u64,
+    // Lazily built on the first fused SentencePiece-BPE encode; cleared if normalizer changes.
+    replaced_cut_plan: OnceLock<Box<pre_tokenizers::SimdBigramCut>>,
 }
 
 /// Selects the loading policy for [`TokenizerJson::load_file_with`].
@@ -238,6 +240,7 @@ impl Tokenizer {
             needs_vocab_splitting,
             compiled_decoder: OnceLock::new(),
             decode_identity,
+            replaced_cut_plan: OnceLock::new(),
         })
     }
 
@@ -631,6 +634,7 @@ impl Tokenizer {
                 .map_err(Error::Model)?;
         }
         self.normalizer = normalizer;
+        self.replaced_cut_plan = OnceLock::new();
         Ok(())
     }
 
