@@ -10,7 +10,11 @@
     "pr74-solo-baseline": "a1ca7793b19c2fc01959499b5b49f2c41961a26f617bbcfa7c201738954f26e8",
     "pr74-solo-head": "107279d5c354cdefaa4d94b1c083d1def9d8a7bf55ab86cb2050ae67f636b1d3",
     "pr74-solo-method": "5a34c5cc9ec32bc57fd26ff91e67259ac70b749bb14046315b7475b5dbf4c2f2",
-    "pr72-retry-method": "0e5666a6a58c1e6c145b06d16af30471ab52400bd1e6d41749eb8010a3784d14"
+    "pr72-retry-method": "0e5666a6a58c1e6c145b06d16af30471ab52400bd1e6d41749eb8010a3784d14",
+    "pr74-solo-production-baseline": "56bb6dedf0b6ee3bb487e33554555e33e4fe67905ba4ebfc5fc3d506f18f906f",
+    "pr74-solo-production-head": "648d403ad13f1d5f62cc20de2bd4e05924b63a9fbd1199751f3b0c870d485e76",
+    "pr74-production-driver": "12eb25d299d7b31a3a459a25e0b15e5b3fe19fc23b551d3e49a8789cfc6ec9e5",
+    "pr74-production-method": "66603e8779a84080937a8d648198c15f76be67df54fdcf7c36ca43d4e7a12105"
   },
   "git": {
     "rust-baseline": "86dcfea1cf1746e33ed61a4914881dd7a70f3851",

@@ -29,7 +29,9 @@ for p in root.rglob('*.md'):
 refs = json.loads((root / 'refs.json').read_text())
 assert datetime.fromisoformat(refs['as_of_utc']).utcoffset().total_seconds() == 0
 records = {item['number']: item for item in refs['records']}
-assert records[76]['merge'] == refs['main'] and records[76]['status'] == 'merged'
+assert records[74]['merge'] == refs['main'] and records[74]['status'] == 'merged'
+assert records[76]['status'] == records[82]['status'] == 'merged'
+assert records[73]['status'] == 'closed' and records[72]['status'] == 'open draft'
 assert all(records[n]['status'] == 'closed unmerged' for n in (68, 69, 70))
 assert all('merge' not in records[n] for n in (77, 78, 79, 80))
 for family in ('wave3', 'mechanisms', 'frontiers'):

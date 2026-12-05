@@ -8,8 +8,10 @@ This file is the compact mutable context for the next optimization campaign. Sta
 
 ### Wave 4 checkpoint (2026-12-05)
 
-`main` advanced to `392ce3bc7e480d5bcfa656002d2afa1050612ad1` via #76,
-which retains the padded-arena decode copy change. The older cumulative Intel
+`main` advanced to `8b96b0182e26966ccac7b7724925c900521915b4`. #76
+landed the padded-arena decode copy change at `392ce3bc`; #74 subsequently
+fixed the long-s contraction and closed #73. The independent Unicode-property
+fix #72 is still unmerged. The older cumulative Intel
 matrix still ends at `86dcfea1`. #68 and #70 closed unmerged. The
 [follow-up evidence](results/st-20261205/README.md) records what was measured
 on which head, stopped experiments, and the current disposition of the scanner

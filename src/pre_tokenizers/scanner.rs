@@ -1359,7 +1359,8 @@ fn scan_contraction(input: &str, pos: usize, case_insensitive: bool) -> Option<u
         (folded_first, folded_second),
         (b'r', b'e') | (b'v', b'e') | (b'l', b'l')
     );
-    is_long.then_some(pos + 3)
+    // Long s is the only non-ASCII case fold among these contraction literals.
+    (is_long || (case_insensitive && [first, second] == *"ſ".as_bytes())).then_some(pos + 3)
 }
 
 fn scan_number<const LIMIT: usize>(input: &str, pos: usize) -> Option<usize> {

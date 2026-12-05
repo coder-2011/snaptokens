@@ -46,6 +46,14 @@ def main():
                 cells[row['m'], k].append(a[k][0] / b[k][0])
     assert len(cells) == 18 and all(len(v) == 4 for v in cells.values())
     assert round(statistics.geometric_mean(statistics.median(v) for v in cells.values()), 4) == .9799
+    prod = defaultdict(list)
+    for row in rows('pr74/solo-production.jsonl'):
+        if row['ok']:
+            for k, a in row['arms']['baseSoloProd'].items():
+                if k != 'load':
+                    prod[row['m'], k].append(a[0] / row['arms']['candSoloProd'][k][0])
+    assert len(prod) == 12 and all(len(v) == 6 for v in prod.values())
+    assert round(statistics.geometric_mean(statistics.median(v) for v in prod.values()), 4) == .9985
     runs = defaultdict(list)
     for r in rows('w3-14/gpt2-cold-hash.jsonl'):
         assert min(r['idle'], r['idle_all']) >= .70
