@@ -1,3 +1,4 @@
+mod bigram_cut;
 pub(crate) mod byte_level;
 mod metaspace;
 mod scanner;
@@ -8,6 +9,7 @@ use crate::{
     pre_tokenized::{PreTokenizedString, Split as PtSplit},
 };
 
+pub(crate) use self::bigram_cut::SimdBigramCut;
 pub use self::{
     byte_level::ByteLevel,
     metaspace::Metaspace,

@@ -8,7 +8,7 @@ use crate::{
     added_tokens::{AddedTokens, Segment},
     pre_tokenized::{self, PreTokenizedString, Split as PtSplit},
     pre_tokenizers::{
-        ByteLevel, FusedPieceSink, FusedSplits, PreTokenizer, forced_piece_end_ranges_with,
+        ByteLevel, FusedSplits, PreTokenizer, SimdBigramCut, forced_piece_end_ranges_with,
     },
 };
 
@@ -348,10 +348,17 @@ impl Tokenizer {
             return None;
         }
         bpe.replaced_cache_id(replace)?;
+        let cut_plan = self.replaced_cut_plan.get_or_init(|| {
+            let replace_bytes = replace.map(|CharReplace { from, to }| {
+                let mut utf8 = [0u8; 4];
+                let to = to.encode_utf8(&mut utf8).as_bytes();
+                (from, to[0], to[to.len() - 1])
+            });
+            SimdBigramCut::build(table, replace_bytes)
+        });
         Some(FusedReplaced {
             bpe,
-            table,
-            ends: ReplacedEnds::new(replace),
+            cut_plan,
             replace,
         })
     }
@@ -410,7 +417,7 @@ impl Tokenizer {
     ) -> Option<Vec<Range<usize>>> {
         let bytes = input.as_bytes();
         forced_piece_end_ranges_with(input, parts, |cut| {
-            fused.ends.is_cut(fused.table, bytes[cut - 1], bytes[cut])
+            fused.cut_plan.is_cut(bytes[cut - 1], bytes[cut])
                 && self.is_safe_forced_cut(input, cut, true, false)
         })
     }
@@ -524,13 +531,11 @@ impl Tokenizer {
         {
             added_tokens.for_each_non_normalized_segment(input, |segment| match segment {
                 Segment::Token(id) => stream.push_id(id),
-                Segment::Text(text) => {
-                    stream_unbridgeable_pieces(text, fused.table, fused.ends, stream)
-                }
+                Segment::Text(text) => fused.cut_plan.stream_pieces(text, stream),
             });
             return;
         }
-        stream_unbridgeable_pieces(input, fused.table, fused.ends, stream);
+        fused.cut_plan.stream_pieces(input, stream);
     }
 
     fn is_safe_forced_cut(
@@ -983,85 +988,8 @@ fn encode_partitions_with(
 
 struct FusedReplaced<'a> {
     bpe: &'a Bpe,
-    table: &'a BigramBridgeTable,
-    ends: ReplacedEnds,
+    cut_plan: &'a SimdBigramCut,
     replace: Option<CharReplace>,
-}
-
-/// The first and last normalized bytes of each raw character boundary byte.
-#[derive(Clone, Copy)]
-struct ReplacedEnds {
-    from: u8,
-    first: u8,
-    last: u8,
-}
-
-impl ReplacedEnds {
-    fn new(replace: Option<CharReplace>) -> Self {
-        // Without a replacement every byte maps to itself.
-        let Some(CharReplace { from, to }) = replace else {
-            return Self {
-                from: 0,
-                first: 0,
-                last: 0,
-            };
-        };
-        let mut utf8 = [0u8; 4];
-        let to = to.encode_utf8(&mut utf8).as_bytes();
-        Self {
-            from,
-            first: to[0],
-            last: to[to.len() - 1],
-        }
-    }
-
-    // Whether normalized text splits before raw byte `cur`. The replacement is one whole
-    // character, so its inner bytes are continuations and never end a piece.
-    #[inline(always)]
-    fn is_cut(self, table: &BigramBridgeTable, prev: u8, cur: u8) -> bool {
-        let last = if prev == self.from { self.last } else { prev };
-        let first = if cur == self.from { self.first } else { cur };
-        ((cur & 0xC0) != 0x80) & !table.is_bridgeable(last, first)
-    }
-}
-
-// Emits the pieces `split_on_unbridgeable_bigrams` would produce for the normalized text,
-// as raw ranges of `text`, building each 64-byte block's piece ends without branches.
-fn stream_unbridgeable_pieces(
-    text: &str,
-    table: &BigramBridgeTable,
-    ends: ReplacedEnds,
-    sink: &mut impl FusedPieceSink,
-) {
-    let bytes = text.as_bytes();
-    if bytes.is_empty() {
-        return;
-    }
-    let mut start = 0;
-    // Bit `j` of a block's mask marks a piece end at `base + j`, between two bytes.
-    let mut base = 1;
-    while base + 64 <= bytes.len() {
-        let block: &[u8; 65] = bytes[base - 1..base + 64].try_into().unwrap();
-        let mut mask = 0u64;
-        for j in 0..64 {
-            mask |= u64::from(ends.is_cut(table, block[j], block[j + 1])) << j;
-        }
-        if mask != 0 {
-            // SAFETY: every end is a char boundary inside `text`, past the previous end.
-            unsafe { sink.push_mask(text, base, &mut start, mask) };
-        }
-        base += 64;
-    }
-    let mut mask = 0u64;
-    for index in base..bytes.len() {
-        mask |= u64::from(ends.is_cut(table, bytes[index - 1], bytes[index])) << (index - base);
-    }
-    if mask != 0 {
-        // SAFETY: as above; the tail block holds fewer than 64 ends.
-        unsafe { sink.push_mask(text, base, &mut start, mask) };
-    }
-    // SAFETY: `start` is a char boundary before the end of the non-empty `text`.
-    unsafe { sink.push_piece(text, start, bytes.len()) };
 }
 
 fn split_on_unbridgeable_bigrams(pts: &mut PreTokenizedString, bigram_table: &BigramBridgeTable) {
@@ -1103,11 +1031,8 @@ fn split_on_unbridgeable_bigrams(pts: &mut PreTokenizedString, bigram_table: &Bi
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{
-        CharReplace, FusedPieceSink, PreTokenizedString, ReplacedEnds,
-        split_on_unbridgeable_bigrams, stream_unbridgeable_pieces,
-    };
-    use crate::{Tokenizer, pre_tokenized};
+    use super::{PreTokenizedString, SimdBigramCut, split_on_unbridgeable_bigrams};
+    use crate::{Tokenizer, pre_tokenized, pre_tokenizers::FusedPieceSink};
 
     // Mistral Nemo's pre-tokenizer pattern.
     const NEMO_PATTERN: &str = concat!(
@@ -1658,19 +1583,26 @@ mod tests {
         let config = sentencepiece_config(Value::Null, Value::Null);
         let ours = Tokenizer::from_json(config).unwrap();
         let table = ours.model.bpe().unwrap().bigram_bridge_table().unwrap();
-        let replace = Some(CharReplace {
-            from: b' ',
-            to: '▁',
-        });
-        for text in [
-            "a",
-            " ",
-            "the  ab. xx中🦀 é▁ ▁▁",
-            &"ab the x. ".repeat(40),
-            &"x".repeat(200),
-        ] {
+        let mut utf8 = [0u8; 4];
+        let rep_bytes = '▁'.encode_utf8(&mut utf8).as_bytes();
+        let cut_plan = SimdBigramCut::build(
+            table,
+            Some((b' ', rep_bytes[0], rep_bytes[rep_bytes.len() - 1])),
+        );
+        let mut inputs: Vec<String> = vec![
+            "a".into(),
+            " ".into(),
+            "the  ab. xx中🦀 é▁ ▁▁".into(),
+            "ab the x. ".repeat(40),
+            "x".repeat(200),
+        ];
+        // Exercise every SIMD/tail length boundary from 1 to 140 bytes.
+        for len in [2, 8, 9, 15, 16, 31, 32, 33, 63, 64, 65, 66, 127, 128, 129] {
+            inputs.push(format!("{} ab the  x. 中🦀 ", "a".repeat(len)));
+        }
+        for text in &inputs {
             let mut pieces = Pieces(Vec::new());
-            stream_unbridgeable_pieces(text, table, ReplacedEnds::new(replace), &mut pieces);
+            cut_plan.stream_pieces(text, &mut pieces);
             let normalized = text.replace(' ', "▁");
             let mut pts = PreTokenizedString::from_text(&normalized);
             split_on_unbridgeable_bigrams(&mut pts, table);
@@ -1681,6 +1613,26 @@ mod tests {
                 .collect();
             assert_eq!(pieces.0, expected, "{text:?}");
         }
+    }
+
+    #[test]
+    fn normalizer_mutation_rebuilds_replaced_cut_plan() {
+        let replace_space = json!({
+            "type": "Replace",
+            "pattern": {"String": " "},
+            "content": "▁"
+        });
+        let config = sentencepiece_config(replace_space, Value::Null);
+        let mut ours = Tokenizer::from_json(config).unwrap();
+        let input = "the ab the ab ".repeat(12);
+        // Warm cached cut plan with Replace(" " -> "▁").
+        let before = ours.encode(&input, false).unwrap();
+        // Mutate normalizer to None: cached cut plan must be invalidated and match fresh tokenizer.
+        ours.set_normalizer(None).unwrap();
+        let after = ours.encode(&input, false).unwrap();
+        let fresh = Tokenizer::from_json(sentencepiece_config(Value::Null, Value::Null)).unwrap();
+        assert_eq!(after, fresh.encode(&input, false).unwrap());
+        assert_ne!(before, after);
     }
 
     fn unpack_ragged(ids: &[u32], lengths: &[usize]) -> Vec<Vec<u32>> {
