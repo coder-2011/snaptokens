@@ -257,6 +257,33 @@ def test_decode_stream_steps_through_tokenizer_and_shim(tokenizer) -> None:
         stream.step(tokenizer, "a")
 
 
+def test_decode_stream_list_steps_match_single_steps_and_report_bad_ids(tokenizer) -> None:
+    # Lists up to 16 IDs are read into a stack buffer; longer ones and other sequences are not.
+    for size in (0, 1, 2, 15, 16, 17, 40):
+        ids = [(index * 7 + size) % 4 for index in range(size)]
+        for step in (ids, tuple(ids), [_Index(i) for i in ids]):
+            assert DecodeStream().step(tokenizer, step) == (_text(ids) or None)
+        singles = DecodeStream()
+        chunks = [singles.step(tokenizer, i) for i in ids]
+        assert "".join(chunk or "" for chunk in chunks) == _text(ids)
+
+    stream = DecodeStream()
+    for bad, error in (
+        (["a"], TypeError),
+        ([0, 1.5], TypeError),
+        ([-1], OverflowError),
+        ([2**32], OverflowError),
+        ([0] * 17 + [-1], OverflowError),
+        (-1, TypeError),
+        (None, TypeError),
+    ):
+        with pytest.raises(error):
+            stream.step(tokenizer, bad)
+    # A rejected step leaves the stream untouched.
+    assert stream.step(tokenizer, [2**32 - 1, True, _Index(2)]) == "bab"
+    assert stream.step(tokenizer, _Index(0)) == "a"
+
+
 def test_encode_batch_rows_match_single_encode_with_and_without_truncation(
     tokenizer_json, template_json
 ) -> None:
