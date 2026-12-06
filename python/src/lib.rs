@@ -60,6 +60,9 @@ fn id_list<'py>(py: Python<'py>, ids: &[u32]) -> PyResult<Bound<'py, PyList>> {
     )
 }
 
+/// Longest list of IDs one `DecodeStream.step` reads into a stack buffer.
+const MAX_STACK_STEP_IDS: usize = 16;
+
 #[derive(Clone)]
 enum Metadata<T> {
     Repeated { value: T, len: usize },
@@ -728,6 +731,8 @@ impl PyPostProcessor {
 
 #[derive(Serialize)]
 struct TokenizerState {
+    // Never replaced: a `DecodeStream` keeps decoding from the table it shares
+    // with this tokenizer for as long as it is passed the same Python object.
     #[serde(skip)]
     inner: snaptokens::Tokenizer,
     truncation: Option<TruncationParams>,
@@ -1627,22 +1632,28 @@ struct PyDecodeStream {
 impl PyDecodeStream {
     /// Returns the fast tokenizer behind `tokenizer`, reusing the cached one
     /// while the caller keeps passing the same object.
-    fn resolve(
-        &mut self,
+    ///
+    /// Borrows the cache instead of cloning the handle, so a repeated step
+    /// touches no reference count.
+    fn resolve<'a>(
+        source: &mut Option<Py<PyAny>>,
+        fast: &'a mut Option<Py<PyTokenizer>>,
         tokenizer: &Bound<'_, PyAny>,
-        py: Python<'_>,
-    ) -> PyResult<Py<PyTokenizer>> {
-        if let (Some(source), Some(fast)) = (&self.source, &self.fast)
-            && source.bind(py).as_ptr() == tokenizer.as_ptr()
+    ) -> PyResult<&'a PyTokenizer> {
+        if !source
+            .as_ref()
+            .is_some_and(|source| source.as_ptr() == tokenizer.as_ptr())
         {
-            return Ok(fast.clone_ref(py));
+            let resolved = tokenizer
+                .extract::<Py<PyTokenizer>>()
+                .or_else(|_| tokenizer.getattr("_fast")?.extract::<Py<PyTokenizer>>())?;
+            *source = Some(tokenizer.clone().unbind());
+            *fast = Some(resolved);
         }
-        let fast = tokenizer
-            .extract::<Py<PyTokenizer>>()
-            .or_else(|_| tokenizer.getattr("_fast")?.extract::<Py<PyTokenizer>>())?;
-        self.source = Some(tokenizer.clone().unbind());
-        self.fast = Some(fast.clone_ref(py));
-        Ok(fast)
+        Ok(fast
+            .as_ref()
+            .expect("a cached source always has its fast tokenizer")
+            .get())
     }
 }
 
@@ -1661,25 +1672,48 @@ impl PyDecodeStream {
 
     /// Appends one ID or a list of IDs and returns newly completed text, if any.
     #[pyo3(signature = (tokenizer, id))]
-    fn step(
+    fn step<'py>(
         &mut self,
-        tokenizer: &Bound<'_, PyAny>,
-        id: &Bound<'_, PyAny>,
-        py: Python<'_>,
-    ) -> PyResult<Option<String>> {
-        if let Ok(single) = id.extract::<u32>() {
-            let py_tok = self.resolve(tokenizer, py)?;
-            let state = py_tok.get().read();
-            return self
-                .inner
-                .step_one(&state.inner, single)
-                .map_err(PyValueError::new_err);
+        tokenizer: &Bound<'py, PyAny>,
+        id: &Bound<'py, PyAny>,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, PyString>>> {
+        // An exact list is never an `int`, so short ones skip both the failed
+        // integer conversion and the heap vector.
+        let mut stack = [0u32; MAX_STACK_STEP_IDS];
+        let heap: Vec<u32>;
+        let new_ids = match id.downcast_exact::<PyList>() {
+            Ok(list) if list.len() <= stack.len() => {
+                let new_ids = &mut stack[..list.len()];
+                fill_ids(list, new_ids)?;
+                &*new_ids
+            }
+            _ => match id.extract::<u32>() {
+                Ok(single) => {
+                    stack[0] = single;
+                    &stack[..1]
+                }
+                Err(_) => {
+                    heap = id.extract()?;
+                    &heap
+                }
+            },
+        };
+        // Completed text becomes a Python string straight from the stream's bytes.
+        let emit = move |text: &str| PyString::new(py, text);
+        // A repeated tokenizer object still holds the tokenizer the stream
+        // shares its decode table with, so the step takes no lock.
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|source| source.as_ptr() == tokenizer.as_ptr())
+            && let Some(text) = self.inner.step_cached_with(new_ids, emit)
+        {
+            return Ok(text);
         }
-        let new_ids: Vec<u32> = id.extract()?;
-        let py_tok = self.resolve(tokenizer, py)?;
-        let state = py_tok.get().read();
+        let state = Self::resolve(&mut self.source, &mut self.fast, tokenizer)?.read();
         self.inner
-            .step_slice(&state.inner, &new_ids)
+            .step_with(&state.inner, new_ids, emit)
             .map_err(PyValueError::new_err)
     }
 }

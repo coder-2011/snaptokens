@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::{Tokenizer, decoders::CompiledDecoder};
 
 const REPLACEMENT: char = '\u{FFFD}';
@@ -19,6 +21,9 @@ enum StreamState {
 
 struct ByteLevelState {
     identity: u64,
+    // The table of the tokenizer with this identity, shared so that a step on
+    // IDs it holds needs no tokenizer.
+    decoder: Arc<CompiledDecoder>,
     prefix_bytes: Vec<u8>,
     pending_bytes: Vec<u8>,
 }
@@ -56,26 +61,35 @@ impl DecodeStream {
         tokenizer: &Tokenizer,
         token_ids: &[u32],
     ) -> Result<Option<String>, String> {
+        self.step_with(tokenizer, token_ids, str::to_owned)
+    }
+
+    /// Appends borrowed IDs and passes newly completed text, if any, to `emit`.
+    ///
+    /// The text is borrowed from the stream, so a caller that builds its own
+    /// string type, such as a language binding, skips the intermediate `String`.
+    #[inline]
+    pub fn step_with<R>(
+        &mut self,
+        tokenizer: &Tokenizer,
+        token_ids: &[u32],
+        emit: impl FnOnce(&str) -> R,
+    ) -> Result<Option<R>, String> {
         match &mut self.state {
             StreamState::ByteLevel(state) if state.identity == tokenizer.decode_identity() => {
                 // The same immutable tokenizer already initialized this ByteLevel table.
-                let decoder = tokenizer.compiled_decoder.get().unwrap().as_ref().unwrap();
-                // An empty prefix is re-primed on each step by the overlap algorithm.
-                if state.prefix_bytes.is_empty() && state.pending_bytes.is_empty() {
-                    self.prefix_index = self.ids.len();
-                }
                 return Ok(state.append(
-                    decoder,
                     tokenizer,
                     self.skip_special_tokens,
                     token_ids,
                     &mut self.ids,
                     &mut self.prefix_index,
+                    emit,
                 ));
             }
             StreamState::Uninitialized => {
                 if let Some(decoder) = tokenizer.compiled_byte_level() {
-                    return Ok(self.start_byte_level(tokenizer, decoder, token_ids));
+                    return Ok(self.start_byte_level(tokenizer, decoder, token_ids, emit));
                 }
                 self.state = StreamState::Generic;
             }
@@ -93,16 +107,42 @@ impl DecodeStream {
             &mut self.ids,
             &mut self.prefix,
             &mut self.prefix_index,
+            emit,
+        )
+    }
+
+    /// Continues on the tokenizer of the previous step without borrowing it.
+    ///
+    /// Returns `None`, leaving the stream untouched, when the step needs that
+    /// tokenizer: the stream is not decoding from its ByteLevel table, or an
+    /// ID lies outside the table. Pass it to [`Self::step_with`] then. A
+    /// caller that cannot tell the tokenizer is the same must use `step_with`.
+    #[inline]
+    pub fn step_cached_with<R>(
+        &mut self,
+        token_ids: &[u32],
+        emit: impl FnOnce(&str) -> R,
+    ) -> Option<Option<R>> {
+        let StreamState::ByteLevel(state) = &mut self.state else {
+            return None;
+        };
+        state.append_tabled(
+            self.skip_special_tokens,
+            token_ids,
+            &mut self.ids,
+            &mut self.prefix_index,
+            emit,
         )
     }
 
     #[cold]
-    fn start_byte_level(
+    fn start_byte_level<R>(
         &mut self,
         tokenizer: &Tokenizer,
-        decoder: &CompiledDecoder,
+        decoder: &Arc<CompiledDecoder>,
         token_ids: &[u32],
-    ) -> Option<String> {
+        emit: impl FnOnce(&str) -> R,
+    ) -> Option<R> {
         let prompt_len = self.ids.len();
         let skip = self.skip_special_tokens;
         let mut tail = [0; 4];
@@ -112,6 +152,7 @@ impl DecodeStream {
             );
         let mut state = ByteLevelState {
             identity: tokenizer.decode_identity(),
+            decoder: Arc::clone(decoder),
             prefix_bytes: Vec::new(),
             pending_bytes: Vec::new(),
         };
@@ -121,12 +162,12 @@ impl DecodeStream {
             decoder.append_byte_level_ids(tokenizer, &self.ids, skip, &mut state.pending_bytes);
         }
         let output = state.append(
-            decoder,
             tokenizer,
             skip,
             token_ids,
             &mut self.ids,
             &mut self.prefix_index,
+            emit,
         );
         if output.is_none() && clean_prompt && prompt_len != 0 {
             // Usually the first step retires a clean prompt without decoding it.
@@ -144,25 +185,71 @@ impl DecodeStream {
 }
 
 impl ByteLevelState {
+    /// Whether the prefix is empty, which the overlap algorithm re-primes on each step.
     #[inline]
-    fn append(
+    fn reprimes(&self) -> bool {
+        self.prefix_bytes.is_empty() && self.pending_bytes.is_empty()
+    }
+
+    #[inline]
+    fn append<R>(
         &mut self,
-        decoder: &CompiledDecoder,
         tokenizer: &Tokenizer,
         skip: bool,
         token_ids: &[u32],
         ids: &mut Vec<u32>,
         prefix_index: &mut usize,
-    ) -> Option<String> {
-        decoder.append_byte_level_ids(tokenizer, token_ids, skip, &mut self.pending_bytes);
+        emit: impl FnOnce(&str) -> R,
+    ) -> Option<R> {
+        if self.reprimes() {
+            *prefix_index = ids.len();
+        }
+        self.decoder
+            .append_byte_level_ids(tokenizer, token_ids, skip, &mut self.pending_bytes);
+        self.emit_pending(token_ids, ids, prefix_index, emit)
+    }
+
+    /// As [`Self::append`] from the shared table alone; `None` changes nothing
+    /// because an ID lies outside the table.
+    #[inline]
+    fn append_tabled<R>(
+        &mut self,
+        skip: bool,
+        token_ids: &[u32],
+        ids: &mut Vec<u32>,
+        prefix_index: &mut usize,
+        emit: impl FnOnce(&str) -> R,
+    ) -> Option<Option<R>> {
+        let reprimes = self.reprimes();
+        if !self
+            .decoder
+            .append_tabled_byte_level_ids(token_ids, skip, &mut self.pending_bytes)
+        {
+            return None;
+        }
+        if reprimes {
+            *prefix_index = ids.len();
+        }
+        Some(self.emit_pending(token_ids, ids, prefix_index, emit))
+    }
+
+    /// Emits the pending bytes once they end on a character and retires the prefix.
+    #[inline]
+    fn emit_pending<R>(
+        &mut self,
+        token_ids: &[u32],
+        ids: &mut Vec<u32>,
+        prefix_index: &mut usize,
+        emit: impl FnOnce(&str) -> R,
+    ) -> Option<R> {
         // A clean prefix ends on a UTF-8 boundary, so appended bytes cannot change
         // its lossy decoding. Only validate/copy the new suffix, not the overlap.
         let output = match std::str::from_utf8(&self.pending_bytes) {
-            Ok(text) if !text.is_empty() && !text.ends_with(REPLACEMENT) => text.to_owned(),
+            Ok(text) if !text.is_empty() && !text.ends_with(REPLACEMENT) => emit(text),
             Err(err)
                 if err.error_len().is_some() && !ends_with_replacement(&self.pending_bytes) =>
             {
-                String::from_utf8_lossy(&self.pending_bytes).into_owned()
+                emit(&String::from_utf8_lossy(&self.pending_bytes))
             }
             _ => {
                 ids.extend_from_slice(token_ids);
@@ -213,17 +300,19 @@ pub fn decode_stream_step(
         ids,
         prefix,
         prefix_index,
+        str::to_owned,
     )
 }
 
-fn step_generic(
+fn step_generic<R>(
     tokenizer: &Tokenizer,
     token_ids: impl IntoIterator<Item = u32>,
     skip_special_tokens: bool,
     ids: &mut Vec<u32>,
     prefix: &mut String,
     prefix_index: &mut usize,
-) -> Result<Option<String>, String> {
+    emit: impl FnOnce(&str) -> R,
+) -> Result<Option<R>, String> {
     if prefix.is_empty() && !ids.is_empty() {
         let s = tokenizer
             .decode(ids, skip_special_tokens)
@@ -248,7 +337,7 @@ fn step_generic(
                 prefix, string,
             ));
         }
-        let new_text = string[prefix.len()..].to_string();
+        let new_text = emit(&string[prefix.len()..]);
         drop(ids.drain(..*prefix_index));
         *prefix = tokenizer
             .decode(ids, skip_special_tokens)
