@@ -5134,3 +5134,18 @@ The alignment flag does not win on its own and is mixed on top of LTO for the pa
 With all three entries the wheel binary (`233ced29…`, byte-identical to the measured build) is, against the original parent: one-ID stream 1.27×, four-ID stream 2.25×, `encode(16 B)` 1.115, `encode(128 B)` 1.050, `decode(128 B)` 1.046, `decode_batch(64×8)` 1.041, `decode(4 KiB)` 1.007, `decode_batch(32×1k)` 1.005, with zero stream-parity differences and `python/tests` passing on CPython 3.12 and 3.9.
 
 Not adopted, measured only: `pyo3/abi3-py310` instead of `abi3-py39` (fastcall argument passing) takes the GPT-OSS one-ID stream from 192.4 to 139.6 µs without LTO, more than LTO gives, but the extension then fails to import on CPython 3.9, so it needs a `requires-python` decision.
+
+### Preserve template piece arity in chained pair post-processors (2026-12-05)
+
+Parent SHA: `8552d4c22e17e146e1146ff8f7cec4a5ca29e661`.
+Hypothesis: `PairState::Merged(PostProcessed)` flattens every template too early; HF 0.22.2 instead passes one encoding per emitted template piece to the next processor and chooses its single/pair template from that arity.
+Measured hot cost: correctness only. Issue #78's two-template chain produces HF IDs `[2,0,1]`, type IDs `[0,0,1]`, and special mask `[1,0,0]`, versus Snaptokens `[0,1]`, `[0,0]`, and `[0,0]`.
+Invariant: carry ordered per-piece IDs and metadata between processors; stamp sequence-piece types without erasing upstream special masks, and flatten only after the complete chain.
+Representation: internal pair state changes to ordered `PostProcessed` pieces. Public APIs and JSON/.st formats stay unchanged.
+Expected winning strata: valid chained pair templates, including repeated pieces and both special-token flag values.
+Expected adverse strata: no intentional change to single encoding or unsupported upstream arities.
+Smallest files: `src/post_processors.rs` and focused tests in that module.
+Mechanism evidence: HF 0.22.2 `TemplateProcessing::apply_template` returns `Vec<Encoding>` with one entry per template piece; its next `process_encodings` selects pair only for length two.
+Acceptance rule: exact native HF 0.22.2 IDs/type IDs/special masks on the reproducer and focused variants; JSON and `.st` agree; existing tests and formatting pass.
+Rejection rule: any parity regression, public contract/format change, or unrelated redesign.
+Outcome: baseline reproducer failed with `[0,1]` versus HF `[2,0,1]`; candidate passes the issue chain, repeated pieces, upstream masks, both special-token flags, and JSON/direct-`.st` checks. All 14 production models matched HF 0.22.2 on 112 pair-metadata checks, and GPT-OSS retained `[3413,70067]`. Release library tests: 211 passed, 0 failed, 2 ignored. Ordinary zero/one-template chains retain the existing flat path. Evidence: `~/research-notes/wave6/open-wildcard/`.

@@ -81,6 +81,22 @@ pub(crate) fn concat_pair(first: Vec<u32>, second: &[u32]) -> PostProcessed {
     }
 }
 
+fn concat_processed(pieces: Vec<PostProcessed>) -> PostProcessed {
+    let len = pieces.iter().map(|piece| piece.ids.len()).sum();
+    let mut out = PostProcessed {
+        ids: Vec::with_capacity(len),
+        type_ids: Vec::with_capacity(len),
+        special_tokens_mask: Vec::with_capacity(len),
+    };
+    for piece in pieces {
+        out.ids.extend_from_slice(&piece.ids);
+        out.type_ids.extend_from_slice(&piece.type_ids);
+        out.special_tokens_mask
+            .extend_from_slice(&piece.special_tokens_mask);
+    }
+    out
+}
+
 #[derive(Debug, Deserialize)]
 struct SpecialTokenDef {
     id: String,
@@ -161,6 +177,38 @@ impl TemplateProcessing {
                         out.ids.extend_from_slice(ids);
                         out.type_ids.resize(out.ids.len(), *type_id);
                         out.special_tokens_mask.resize(out.ids.len(), 1);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn apply_template_pieces(
+        &self,
+        template: &[TemplatePiece],
+        encodings: &[PostProcessed],
+        add_special_tokens: bool,
+    ) -> Vec<PostProcessed> {
+        let mut out = Vec::with_capacity(template.len());
+        for piece in template {
+            match piece {
+                TemplatePiece::Sequence { id, type_id } => {
+                    let index = usize::from(*id == SequenceId::B);
+                    let mut encoding = encodings
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_else(|| PostProcessed::untyped(Vec::new()));
+                    encoding.type_ids.fill(*type_id);
+                    out.push(encoding);
+                }
+                TemplatePiece::SpecialToken { id, type_id } => {
+                    if add_special_tokens && let Some(ids) = self.special_tokens.get(id) {
+                        out.push(PostProcessed {
+                            ids: ids.clone(),
+                            type_ids: vec![*type_id; ids.len()],
+                            special_tokens_mask: vec![1; ids.len()],
+                        });
                     }
                 }
             }
@@ -352,23 +400,46 @@ impl PostProcessor {
         second: Vec<u32>,
         add_special_tokens: bool,
     ) -> PostProcessed {
+        if let Some(template) = self.sole_template() {
+            return match template {
+                Some(tp) => tp.apply_pair(&first, &second, add_special_tokens),
+                None => concat_pair(first, &second),
+            };
+        }
         match self.fold_pair(PairState::Split(first, second), add_special_tokens) {
             PairState::Split(first, second) => concat_pair(first, &second),
-            PairState::Merged(processed) => processed,
+            PairState::Merged(pieces) => concat_processed(pieces),
         }
     }
 
     fn fold_pair(&self, state: PairState, add_special_tokens: bool) -> PairState {
         match self {
             Self::ByteLevel => state,
-            Self::TemplateProcessing(tp) => PairState::Merged(match state {
-                PairState::Split(first, second) => {
-                    tp.apply_pair(&first, &second, add_special_tokens)
-                }
-                PairState::Merged(processed) => {
-                    tp.apply_template(&tp.single, &processed.ids, None, add_special_tokens)
-                }
-            }),
+            Self::TemplateProcessing(tp) => {
+                let pieces = match state {
+                    PairState::Split(first, second) => {
+                        let second_len = second.len();
+                        let encodings = [
+                            PostProcessed::untyped(first),
+                            PostProcessed {
+                                ids: second,
+                                type_ids: vec![1; second_len],
+                                special_tokens_mask: vec![0; second_len],
+                            },
+                        ];
+                        tp.apply_template_pieces(&tp.pair, &encodings, add_special_tokens)
+                    }
+                    PairState::Merged(pieces) => {
+                        let template = if pieces.len() == 2 {
+                            &tp.pair
+                        } else {
+                            &tp.single
+                        };
+                        tp.apply_template_pieces(template, &pieces, add_special_tokens)
+                    }
+                };
+                PairState::Merged(pieces)
+            }
             Self::Sequence(steps) => steps.iter().fold(state, |state, step| {
                 step.fold_pair(state, add_special_tokens)
             }),
@@ -395,6 +466,24 @@ impl PostProcessor {
             replay
         } else {
             PostProcessed::untyped(ids)
+        }
+    }
+
+    fn sole_template(&self) -> Option<Option<&TemplateProcessing>> {
+        match self {
+            Self::ByteLevel => Some(None),
+            Self::TemplateProcessing(tp) => Some(Some(tp)),
+            Self::Sequence(steps) => {
+                let mut found = None;
+                for step in steps {
+                    match step.sole_template()? {
+                        Some(_) if found.is_some() => return None,
+                        Some(tp) => found = Some(tp),
+                        None => {}
+                    }
+                }
+                Some(found)
+            }
         }
     }
 
@@ -435,7 +524,7 @@ impl PostProcessor {
 
 enum PairState {
     Split(Vec<u32>, Vec<u32>),
-    Merged(PostProcessed),
+    Merged(Vec<PostProcessed>),
 }
 
 #[cfg(test)]
@@ -908,6 +997,116 @@ mod tests {
         let out = pp.post_process_pair(vec![0, 1], vec![1, 0], true);
         assert_eq!(out.ids, vec![2, 0, 1, 3, 1, 0, 3]);
         assert_eq!(out.type_ids, vec![0, 0, 0, 1, 1, 1, 1]);
+    }
+
+    fn chained_pair_config(first_pair: Value, second_pair: Value) -> Value {
+        json!({
+            "pre_tokenizer": {"type": "WhitespaceSplit"},
+            "model": {"type": "BPE", "vocab": {"a": 0, "b": 1, "<s>": 2}, "merges": []},
+            "post_processor": {"type": "Sequence", "processors": [
+                {"type": "TemplateProcessing",
+                 "single": [{"Sequence": {"id": "A", "type_id": 0}}],
+                 "pair": first_pair,
+                 "special_tokens": {"<s>": {"id": "<s>", "ids": [2], "tokens": ["<s>"]}}},
+                {"type": "TemplateProcessing",
+                 "single": [{"Sequence": {"id": "A", "type_id": 0}}],
+                 "pair": second_pair,
+                 "special_tokens": {"<s>": {"id": "<s>", "ids": [2], "tokens": ["<s>"]}}}
+            ]}
+        })
+    }
+
+    fn assert_pair_matches_hf(config: &Value) {
+        let tokenizer = Tokenizer::from_json(config.clone()).unwrap();
+        let reference =
+            tokenizers::Tokenizer::from_bytes(serde_json::to_vec(config).unwrap()).unwrap();
+        for add_special_tokens in [true, false] {
+            let actual = tokenizer.encode_pair("a", "b", add_special_tokens).unwrap();
+            let expected = reference.encode(("a", "b"), add_special_tokens).unwrap();
+            assert_eq!(actual.ids, expected.get_ids());
+            assert_eq!(actual.type_ids, expected.get_type_ids());
+            assert_eq!(
+                actual.special_tokens_mask,
+                expected.get_special_tokens_mask()
+            );
+        }
+    }
+
+    #[test]
+    fn sequence_pair_preserves_template_piece_arity() {
+        let config = chained_pair_config(
+            json!([
+                {"Sequence": {"id": "A", "type_id": 0}},
+                {"Sequence": {"id": "B", "type_id": 1}}
+            ]),
+            json!([
+                {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                {"Sequence": {"id": "A", "type_id": 0}},
+                {"Sequence": {"id": "B", "type_id": 1}}
+            ]),
+        );
+        assert_pair_matches_hf(&config);
+
+        let directory =
+            std::env::temp_dir().join(format!("snaptokens-sequence-pair-{}", std::process::id()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("tokenizer.json");
+        std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+        let cached = Tokenizer::load_file_with_st_cache(&path).unwrap();
+        let direct = Tokenizer::load_file_with_st_cache(directory.join("tokenizer.st")).unwrap();
+        for add_special_tokens in [true, false] {
+            let expected = if add_special_tokens {
+                PostProcessed {
+                    ids: vec![2, 0, 1],
+                    type_ids: vec![0, 0, 1],
+                    special_tokens_mask: vec![1, 0, 0],
+                }
+            } else {
+                PostProcessed {
+                    ids: vec![0, 1],
+                    type_ids: vec![0, 1],
+                    special_tokens_mask: vec![0, 0],
+                }
+            };
+            assert_eq!(
+                cached.encode_pair("a", "b", add_special_tokens).unwrap(),
+                expected
+            );
+            assert_eq!(
+                direct.encode_pair("a", "b", add_special_tokens).unwrap(),
+                expected
+            );
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn sequence_pair_preserves_repeated_pieces_and_upstream_masks() {
+        for (first_pair, second_pair) in [
+            (
+                json!([
+                    {"Sequence": {"id": "A", "type_id": 0}},
+                    {"Sequence": {"id": "A", "type_id": 1}}
+                ]),
+                json!([
+                    {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                    {"Sequence": {"id": "B", "type_id": 1}},
+                    {"Sequence": {"id": "A", "type_id": 0}}
+                ]),
+            ),
+            (
+                json!([
+                    {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                    {"Sequence": {"id": "A", "type_id": 0}}
+                ]),
+                json!([
+                    {"Sequence": {"id": "B", "type_id": 1}},
+                    {"Sequence": {"id": "A", "type_id": 0}}
+                ]),
+            ),
+        ] {
+            assert_pair_matches_hf(&chained_pair_config(first_pair, second_pair));
+        }
     }
 
     #[test]
