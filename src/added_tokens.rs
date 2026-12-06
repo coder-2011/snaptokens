@@ -387,15 +387,18 @@ fn find_next_match_in_set8(
             _ => unsafe { find_next_match_neon::<8>(bytes, start, set, table, trie) },
         };
     }
-    let _ = (set, count, simd_tier);
-    for pos in start..bytes.len() {
-        if table[bytes[pos] as usize]
-            && let Some((len, id)) = trie.longest_prefix_match(&bytes[pos..])
-        {
-            return Some((pos, len, id));
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = (set, count, simd_tier);
+        for pos in start..bytes.len() {
+            if table[bytes[pos] as usize]
+                && let Some((len, id)) = trie.longest_prefix_match(&bytes[pos..])
+            {
+                return Some((pos, len, id));
+            }
         }
+        None
     }
-    None
 }
 
 // Leaf SIMD scanner: false-positive prefix rejections stay purely in GPRs without spilling YMMs.
@@ -459,6 +462,7 @@ unsafe fn find_next_match_avx2<const N: usize>(
 }
 
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 unsafe fn find_next_match_neon<const N: usize>(
     bytes: &[u8],
     start: usize,
@@ -468,51 +472,53 @@ unsafe fn find_next_match_neon<const N: usize>(
 ) -> Option<(usize, usize, u32)> {
     use std::arch::aarch64::*;
 
-    let b0 = vdupq_n_u8(set[0]);
-    let b1 = vdupq_n_u8(set[1]);
-    let b2 = vdupq_n_u8(set[2]);
-    let b3 = vdupq_n_u8(set[3]);
-    let b4 = vdupq_n_u8(set[4]);
-    let b5 = vdupq_n_u8(set[5]);
-    let b6 = vdupq_n_u8(set[6]);
-    let b7 = vdupq_n_u8(set[7]);
+    unsafe {
+        let b0 = vdupq_n_u8(set[0]);
+        let b1 = vdupq_n_u8(set[1]);
+        let b2 = vdupq_n_u8(set[2]);
+        let b3 = vdupq_n_u8(set[3]);
+        let b4 = vdupq_n_u8(set[4]);
+        let b5 = vdupq_n_u8(set[5]);
+        let b6 = vdupq_n_u8(set[6]);
+        let b7 = vdupq_n_u8(set[7]);
 
-    let len = bytes.len();
-    let ptr = bytes.as_ptr();
-    let mut offset = start;
-    while offset + 16 <= len {
-        let v = unsafe { vld1q_u8(ptr.add(offset)) };
-        let mut eq = vorrq_u8(
-            vorrq_u8(vceqq_u8(v, b0), vceqq_u8(v, b1)),
-            vorrq_u8(vceqq_u8(v, b2), vceqq_u8(v, b3)),
-        );
-        if N >= 5 {
-            eq = vorrq_u8(eq, vceqq_u8(v, b4));
-        }
-        if N > 5 {
-            let eq2 = vorrq_u8(vorrq_u8(vceqq_u8(v, b5), vceqq_u8(v, b6)), vceqq_u8(v, b7));
-            eq = vorrq_u8(eq, eq2);
-        }
-        if vmaxvq_u8(eq) != 0 {
-            for rel in 0..16 {
-                let pos = offset + rel;
-                if table[unsafe { *ptr.add(pos) } as usize]
-                    && let Some((match_len, id)) = trie.longest_prefix_match(&bytes[pos..])
-                {
-                    return Some((pos, match_len, id));
+        let len = bytes.len();
+        let ptr = bytes.as_ptr();
+        let mut offset = start;
+        while offset + 16 <= len {
+            let v = vld1q_u8(ptr.add(offset));
+            let mut eq = vorrq_u8(
+                vorrq_u8(vceqq_u8(v, b0), vceqq_u8(v, b1)),
+                vorrq_u8(vceqq_u8(v, b2), vceqq_u8(v, b3)),
+            );
+            if N >= 5 {
+                eq = vorrq_u8(eq, vceqq_u8(v, b4));
+            }
+            if N > 5 {
+                let eq2 = vorrq_u8(vorrq_u8(vceqq_u8(v, b5), vceqq_u8(v, b6)), vceqq_u8(v, b7));
+                eq = vorrq_u8(eq, eq2);
+            }
+            if vmaxvq_u8(eq) != 0 {
+                for rel in 0..16 {
+                    let pos = offset + rel;
+                    if table[*ptr.add(pos) as usize]
+                        && let Some((match_len, id)) = trie.longest_prefix_match(&bytes[pos..])
+                    {
+                        return Some((pos, match_len, id));
+                    }
                 }
             }
+            offset += 16;
         }
-        offset += 16;
-    }
-    for pos in offset..len {
-        if table[bytes[pos] as usize]
-            && let Some((match_len, id)) = trie.longest_prefix_match(&bytes[pos..])
-        {
-            return Some((pos, match_len, id));
+        for pos in offset..len {
+            if table[bytes[pos] as usize]
+                && let Some((match_len, id)) = trie.longest_prefix_match(&bytes[pos..])
+            {
+                return Some((pos, match_len, id));
+            }
         }
+        None
     }
-    None
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1579,7 +1585,7 @@ mod tests {
 
     #[test]
     fn simd_prefilter_and_prefix_trie_match_daac_across_seams() {
-        // 6 distinct start bytes including NUL (0x00) to exercise AVX-512 maskz tail masking,
+        // 6 distinct start bytes including NUL (0x00) to exercise SIMD tail masking,
         // overlapping prefix chains (\n, \n\n, \n\n\n), multibyte UTF-8, and >8-branch '<' node.
         let mut configs = vec![
             make_config(1, "\0z"),

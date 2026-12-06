@@ -2,24 +2,23 @@ use crate::models::bpe::BigramBridgeTable;
 
 use super::FusedPieceSink;
 
+#[cfg(target_arch = "x86_64")]
 const SIMD_SCALAR: u8 = 0;
 #[cfg(target_arch = "x86_64")]
 const SIMD_AVX2: u8 = 1;
 
+#[cfg(target_arch = "x86_64")]
 #[inline]
 fn detect_simd_tier() -> u8 {
     // Use 256-bit AVX2 rather than 512-bit ZMM to avoid AVX-512 turbo downclocking
     // on downstream scalar BPE merges.
-    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2")
+        && std::arch::is_x86_feature_detected!("bmi1")
+        && std::arch::is_x86_feature_detected!("bmi2")
+        && std::arch::is_x86_feature_detected!("lzcnt")
+        && std::arch::is_x86_feature_detected!("popcnt")
     {
-        if std::arch::is_x86_feature_detected!("avx2")
-            && std::arch::is_x86_feature_detected!("bmi1")
-            && std::arch::is_x86_feature_detected!("bmi2")
-            && std::arch::is_x86_feature_detected!("lzcnt")
-            && std::arch::is_x86_feature_detected!("popcnt")
-        {
-            return SIMD_AVX2;
-        }
+        return SIMD_AVX2;
     }
     SIMD_SCALAR
 }
@@ -28,23 +27,33 @@ fn detect_simd_tier() -> u8 {
 // derived purely from `cut(prev, cur)` so SIMD resolves ~85% of pairs without table lookups.
 pub(crate) struct SimdBigramCut {
     cut_bits: Box<[u64; 1024]>,
+    #[cfg(target_arch = "x86_64")]
     space_byte: u8,
+    #[cfg(target_arch = "x86_64")]
     simd_tier: u8,
+    #[cfg(target_arch = "x86_64")]
     l_bits: [u8; 16],
+    #[cfg(target_arch = "x86_64")]
     u_to_l_bits: [u8; 16],
+    #[cfg(target_arch = "x86_64")]
     cut_before_s_bits: [u8; 16],
+    #[cfg(target_arch = "x86_64")]
     cut_after_s_bits: [u8; 16],
+    #[cfg(target_arch = "x86_64")]
     self_cut_bits: [u8; 16],
     // Bit 0: hi (>=0x80), bit 1: in_U2L, bit 2: is_S, bit 3: in_cut_before_S.
+    #[cfg(target_arch = "x86_64")]
     carry_lut: [u8; 256],
 }
 
+#[cfg(target_arch = "x86_64")]
 #[inline]
 fn set_ascii_bit(bits: &mut [u8; 16], byte: u8) {
     debug_assert!(byte < 128);
     bits[(byte >> 3) as usize] |= 1u8 << (byte & 7);
 }
 
+#[cfg(target_arch = "x86_64")]
 #[inline]
 fn get_ascii_bit(bits: &[u8; 16], byte: u8) -> bool {
     byte < 128 && (bits[(byte >> 3) as usize] & (1u8 << (byte & 7))) != 0
@@ -72,116 +81,124 @@ impl SimdBigramCut {
             }
         }
 
-        let is_cut_fn = |p: u8, c: u8| -> bool {
-            let pair = (p as usize) << 8 | c as usize;
-            (cut_bits[pair >> 6] >> (pair & 63)) & 1 != 0
-        };
-
-        let space_byte = match replace {
-            Some((f, _, _)) if f < 128 => f,
-            _ => b' ',
-        };
-
-        // Build a maximal 0-cut ASCII clique `L` seeded from lowercase ASCII letters.
-        let mut in_l = [false; 128];
-        for b in b'a'..=b'z' {
-            if b != space_byte {
-                in_l[b as usize] = true;
-            }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            return Box::new(Self { cut_bits });
         }
-        loop {
-            let mut worst_byte = 0usize;
-            let mut worst_conflicts = 0usize;
-            for b in 0..128 {
-                if !in_l[b] {
-                    continue;
+
+        #[cfg(target_arch = "x86_64")]
+        {
+            let is_cut_fn = |p: u8, c: u8| -> bool {
+                let pair = (p as usize) << 8 | c as usize;
+                (cut_bits[pair >> 6] >> (pair & 63)) & 1 != 0
+            };
+
+            let space_byte = match replace {
+                Some((f, _, _)) if f < 128 => f,
+                _ => b' ',
+            };
+
+            // Build a maximal 0-cut ASCII clique `L` seeded from lowercase ASCII letters.
+            let mut in_l = [false; 128];
+            for b in b'a'..=b'z' {
+                if b != space_byte {
+                    in_l[b as usize] = true;
                 }
-                let mut conflicts = usize::from(is_cut_fn(b as u8, b as u8));
-                for (y, &member) in in_l.iter().enumerate() {
-                    if member {
-                        conflicts += usize::from(is_cut_fn(b as u8, y as u8));
-                        conflicts += usize::from(is_cut_fn(y as u8, b as u8));
+            }
+            loop {
+                let mut worst_byte = 0usize;
+                let mut worst_conflicts = 0usize;
+                for b in 0..128 {
+                    if !in_l[b] {
+                        continue;
+                    }
+                    let mut conflicts = usize::from(is_cut_fn(b as u8, b as u8));
+                    for (y, &member) in in_l.iter().enumerate() {
+                        if member {
+                            conflicts += usize::from(is_cut_fn(b as u8, y as u8));
+                            conflicts += usize::from(is_cut_fn(y as u8, b as u8));
+                        }
+                    }
+                    if conflicts > worst_conflicts {
+                        worst_conflicts = conflicts;
+                        worst_byte = b;
                     }
                 }
-                if conflicts > worst_conflicts {
-                    worst_conflicts = conflicts;
-                    worst_byte = b;
+                if worst_conflicts == 0 {
+                    break;
+                }
+                in_l[worst_byte] = false;
+            }
+            for b in 0..128u8 {
+                if b == space_byte || in_l[b as usize] || is_cut_fn(b, b) {
+                    continue;
+                }
+                let compatible = (0..128u8)
+                    .filter(|&y| in_l[y as usize])
+                    .all(|y| !is_cut_fn(b, y) && !is_cut_fn(y, b));
+                if compatible {
+                    in_l[b as usize] = true;
                 }
             }
-            if worst_conflicts == 0 {
-                break;
-            }
-            in_l[worst_byte] = false;
-        }
-        for b in 0..128u8 {
-            if b == space_byte || in_l[b as usize] || is_cut_fn(b, b) {
-                continue;
-            }
-            let compatible = (0..128u8)
-                .filter(|&y| in_l[y as usize])
-                .all(|y| !is_cut_fn(b, y) && !is_cut_fn(y, b));
-            if compatible {
-                in_l[b as usize] = true;
-            }
-        }
 
-        let mut l_bits = [0u8; 16];
-        let mut u_to_l_bits = [0u8; 16];
-        let mut cut_before_s_bits = [0u8; 16];
-        let mut cut_after_s_bits = [0u8; 16];
-        let mut self_cut_bits = [0u8; 16];
+            let mut l_bits = [0u8; 16];
+            let mut u_to_l_bits = [0u8; 16];
+            let mut cut_before_s_bits = [0u8; 16];
+            let mut cut_after_s_bits = [0u8; 16];
+            let mut self_cut_bits = [0u8; 16];
 
-        for b in 0..128u8 {
-            if in_l[b as usize] {
-                set_ascii_bit(&mut l_bits, b);
-            }
-            if (0..128u8)
-                .filter(|&y| in_l[y as usize])
-                .all(|y| !is_cut_fn(b, y))
-            {
-                set_ascii_bit(&mut u_to_l_bits, b);
-            }
-            if is_cut_fn(b, space_byte) {
-                set_ascii_bit(&mut cut_before_s_bits, b);
-            }
-            if is_cut_fn(space_byte, b) {
-                set_ascii_bit(&mut cut_after_s_bits, b);
-            }
-            if is_cut_fn(b, b) {
-                set_ascii_bit(&mut self_cut_bits, b);
-            }
-        }
-
-        let mut carry_lut = [0u8; 256];
-        for b in 0..=255u8 {
-            let mut flags = 0u8;
-            if b >= 0x80 {
-                flags |= 1 << 0;
-            } else {
-                if get_ascii_bit(&u_to_l_bits, b) {
-                    flags |= 1 << 1;
+            for b in 0..128u8 {
+                if in_l[b as usize] {
+                    set_ascii_bit(&mut l_bits, b);
                 }
-                if b == space_byte {
-                    flags |= 1 << 2;
+                if (0..128u8)
+                    .filter(|&y| in_l[y as usize])
+                    .all(|y| !is_cut_fn(b, y))
+                {
+                    set_ascii_bit(&mut u_to_l_bits, b);
                 }
-                if get_ascii_bit(&cut_before_s_bits, b) {
-                    flags |= 1 << 3;
+                if is_cut_fn(b, space_byte) {
+                    set_ascii_bit(&mut cut_before_s_bits, b);
+                }
+                if is_cut_fn(space_byte, b) {
+                    set_ascii_bit(&mut cut_after_s_bits, b);
+                }
+                if is_cut_fn(b, b) {
+                    set_ascii_bit(&mut self_cut_bits, b);
                 }
             }
-            carry_lut[b as usize] = flags;
-        }
 
-        Box::new(Self {
-            cut_bits,
-            space_byte,
-            simd_tier: detect_simd_tier(),
-            l_bits,
-            u_to_l_bits,
-            cut_before_s_bits,
-            cut_after_s_bits,
-            self_cut_bits,
-            carry_lut,
-        })
+            let mut carry_lut = [0u8; 256];
+            for b in 0..=255u8 {
+                let mut flags = 0u8;
+                if b >= 0x80 {
+                    flags |= 1 << 0;
+                } else {
+                    if get_ascii_bit(&u_to_l_bits, b) {
+                        flags |= 1 << 1;
+                    }
+                    if b == space_byte {
+                        flags |= 1 << 2;
+                    }
+                    if get_ascii_bit(&cut_before_s_bits, b) {
+                        flags |= 1 << 3;
+                    }
+                }
+                carry_lut[b as usize] = flags;
+            }
+
+            Box::new(Self {
+                cut_bits,
+                space_byte,
+                simd_tier: detect_simd_tier(),
+                l_bits,
+                u_to_l_bits,
+                cut_before_s_bits,
+                cut_after_s_bits,
+                self_cut_bits,
+                carry_lut,
+            })
+        }
     }
 
     #[inline(always)]
