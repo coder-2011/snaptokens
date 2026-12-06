@@ -381,11 +381,11 @@ fn find_next_match_in_set8(
     #[cfg(target_arch = "aarch64")]
     {
         let _ = simd_tier;
-        return match count {
+        match count {
             0..=4 => unsafe { find_next_match_neon::<4>(bytes, start, set, table, trie) },
             5 => unsafe { find_next_match_neon::<5>(bytes, start, set, table, trie) },
             _ => unsafe { find_next_match_neon::<8>(bytes, start, set, table, trie) },
-        };
+        }
     }
     #[cfg(not(target_arch = "aarch64"))]
     {

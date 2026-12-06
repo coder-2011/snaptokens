@@ -83,7 +83,7 @@ impl SimdBigramCut {
 
         #[cfg(not(target_arch = "x86_64"))]
         {
-            return Box::new(Self { cut_bits });
+            Box::new(Self { cut_bits })
         }
 
         #[cfg(target_arch = "x86_64")]
